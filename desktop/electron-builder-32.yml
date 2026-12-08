@@ -20,10 +20,13 @@ files:
   - ball.html
 
 extraResources:
-  # 后端 jar 与 64 位是**同一份**：纯 Java、无原生依赖，jar 跨架构通用。
+  # 后端是**展开后的目录结构**（薄启动 jar + lib/*.jar），不是单个 fat jar。
+  # 由 scripts/extract-backend.js 生成（dist:portable:32 会先跑它）。
+  # 单 jar 时每次启动要穿过「外层 zip → 内层 jar」两层寻址，实测慢 2.3 秒。
+  # 与 64 位是**同一份**：纯 Java、无原生依赖，jar 跨架构通用。
   # 这也是为什么加一个 32 位版本不需要改后端任何代码。
-  - from: ../backend/target/eduplay-backend.jar
-    to: app.jar
+  - from: build/backend-dist
+    to: backend
   # 悬浮球 logo（与 64 位同一份 PNG，纯图片无架构差异）。
   - from: build/ball-logo.png
     to: ball-logo.png

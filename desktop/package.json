@@ -10,9 +10,10 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis",
-    "dist:portable": "electron-builder --win dir -c.directories.output=release-portable && node scripts/rename-portable.js",
-    "dist:portable:32": "electron-builder --win dir --ia32 --config electron-builder-32.yml && node scripts/rename-portable.js --arch ia32",
+    "jar:extract": "node scripts/extract-backend.js",
+    "dist": "node scripts/extract-backend.js && electron-builder --win nsis",
+    "dist:portable": "node scripts/extract-backend.js && electron-builder --win dir -c.directories.output=release-portable && node scripts/rename-portable.js",
+    "dist:portable:32": "node scripts/extract-backend.js && electron-builder --win dir --ia32 --config electron-builder-32.yml && node scripts/rename-portable.js --arch ia32",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
   },
   "devDependencies": {
@@ -32,8 +33,8 @@
     ],
     "extraResources": [
       {
-        "from": "../backend/target/eduplay-backend.jar",
-        "to": "app.jar"
+        "from": "build/backend-dist",
+        "to": "backend"
       },
       {
         "from": "build/ball-logo.png",

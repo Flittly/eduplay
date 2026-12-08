@@ -21,6 +21,10 @@ runtime.tmp/
 runtime-32.tmp/
 *.bak
 
+# 后端 jar 展开后的目录（scripts/extract-backend.js 生成，extraResources 直接引用）。
+# 注意 build/ 本身不忽略：icon.ico / ball-logo.png 是必须提交的源资源。
+build/backend-dist/
+
 # 编辑器 / 系统文件
 .vscode/
 .idea/

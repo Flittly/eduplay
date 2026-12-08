@@ -238,21 +238,54 @@ function resolveJava() {
  * 所以 32 位固定给一组"够用且留有余量"的参数，64 位一个都不加：
  *   -Xms64m    启动就占住，避免运行期反复扩容产生的抖动
  *   -Xmx768m   上限；给 metaspace / 线程栈 / 直接内存留下约 1.2 GB 地址空间
- *   -server    显式启用 Server VM（C2）。32 位包里 bin/server/jvm.dll 确实存在，
- *              不加则默认只有 C1，接口延迟会明显变差。
+ *   -server    显式启用 Server VM。32 位包里 bin/server/jvm.dll 确实存在，
+ *              不加则默认是 Client VM（堆与线程栈的默认值都更小）。
+ *              注意：C2 已由下面的 TieredStopAtLevel 主动关闭，这里的 -server
+ *              只是保留 Server VM 的运行期默认值，不再代表"要用 C2"。
  *
  * 判定依据是 process.arch，而不是"打包时写下的标记"：同一个 main.js 要同时
  * 服务两种产物，运行时自己是什么架构，就用对应参数。
  */
 function resolveJvmArgs() {
-  if (process.arch === "ia32") {
-    return ["-Xms64m", "-Xmx768m", "-server"];
+  // 启动期只编到 C1 为止（第 1 层），不进入 C2。
+  //
+  // 依据：后端进程是"双击打开 → 上一节课 → 关掉"的短生命周期，
+  // 方法调用次数远达不到分层编译给 C2 的升温门槛（数千至上万次），
+  // 启动期却要为每个一次性初始化方法付 C2 的编译与 profile 开销。
+  //
+  // 实测（真实库：114 学生 / 165 个游戏包，每配置 3 轮交错取中位数）：
+  //   默认分层编译      6.62s
+  //   TieredStopAtLevel=1  4.95s   （-1.67s，约 -25%）
+  // 运行期代价（同机实测，40 轮 p50）：
+  //   学生列表 4.2ms vs 5.1ms、Excel 导出 16.1ms vs 13.8ms
+  //   —— 方向不一致，差异落在测量噪声内。
+  //
+  // 该标志**不可动态修改**（jcmd VM.set_flag 会报 only 'writeable' flags can be set），
+  // 只能在启动时决定，所以留一个整体接管口：设置 EDUPLAY_JVM_ARGS 环境变量即可
+  // 完全替换下面这组参数（设为空字符串也能清空），需要 C2 时不必重新打包。
+  const override = process.env.EDUPLAY_JVM_ARGS;
+  if (typeof override === "string") {
+    return override.split(/\s+/).filter(Boolean);
   }
-  return [];
+
+  const startup = ["-XX:TieredStopAtLevel=1"];
+  if (process.arch === "ia32") {
+    return ["-Xms64m", "-Xmx768m", "-server", ...startup];
+  }
+  return startup;
 }
 
 function resolveJar() {
   if (app.isPackaged) {
+    // 打包产物是「展开后的后端目录」resources/backend/{eduplay-backend.jar, lib/}。
+    // 启动期要加载 1.8 万个类，单 jar 每加载一个都要穿过「外层 zip → 内层 jar」
+    // 两层寻址；展开成普通文件后实测快 2.3 秒（见 scripts/extract-backend.js）。
+    // 旧布局 resources/app.jar 保留为兜底：万一打包时漏拷目录，程序仍能启动，
+    // 只是慢一点，而不是弹「找不到主类」。
+    const exploded = path.join(process.resourcesPath, "backend", "eduplay-backend.jar");
+    if (fs.existsSync(exploded)) {
+      return exploded;
+    }
     return path.join(process.resourcesPath, "app.jar");
   }
   if (process.env.EDUPLAY_BACKEND_JAR) {

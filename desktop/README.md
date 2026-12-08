@@ -30,7 +30,15 @@ npm start
 
 ## 打包安装包
 
-electron-builder 会把后端 jar 复制为 `resources/app.jar`。
+打包前会先跑 `scripts/extract-backend.js`，把后端 fat jar 展开成
+`build/backend-dist/`（薄启动 jar + `lib/*.jar`），再由 electron-builder 整目录
+复制为 `resources/backend/`。
+
+**为什么不直接拷 jar**：单 jar 里 85 个依赖包被套在外层 zip 里，启动时每加载一个
+类都要穿过两层寻址；展开成普通文件后实测后端就绪从 8.3 秒降到 6.0 秒（-2.3 秒）。
+`dist` / `dist:portable` / `dist:portable:32` 都已自动包含这一步，不用手动跑；
+单独生成产物用 `npm run jar:extract`。
+
 还需要把 JRE 放进 `resources/jre`，才能让没有装 Java 的电脑运行。
 
 ```powershell

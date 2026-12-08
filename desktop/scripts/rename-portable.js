@@ -220,13 +220,22 @@ try {
 }
 
 // 自检：缺任何一项都说明这次打包不完整，早报比用户双击后报错好。
+// 后端是展开目录（resources/backend/），兼容旧的单 jar（resources/app.jar）。
+const backendOk =
+  fs.existsSync(path.join(finalDir, "resources", "backend", "eduplay-backend.jar")) ||
+  fs.existsSync(path.join(finalDir, "resources", "app.jar"));
 const required = [
   `${productName}.exe`,
   "portable.txt",
-  path.join("resources", "app.jar"),
   path.join("resources", "jre", "bin", "java.exe"),
 ];
 let missing = 0;
+if (!backendOk) {
+  missing++;
+  console.log("[portable] 缺失 resources/backend/eduplay-backend.jar（也没有 app.jar 兜底）");
+} else {
+  console.log("[portable] OK   resources/backend/");
+}
 for (const rel of required) {
   const ok = fs.existsSync(path.join(finalDir, rel));
   if (!ok) missing++;
