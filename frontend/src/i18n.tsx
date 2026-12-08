@@ -98,6 +98,15 @@ const dictionaries: Record<Language, Dict> = {
     "settings.cloud.save": "保存云端地址",
     "settings.cloud.saved": "云端地址已保存",
     "settings.section.data": "数据与隐私",
+    "settings.data.export": "导出全部数据",
+    "settings.data.export.hint":
+      "把班级、学生、积分等全部数据打包成一个 zip 文件，用于换电脑、备份到 U 盘或网盘。包内附有中文的恢复说明。",
+    "settings.data.export.done": "已导出，请查看浏览器的下载列表",
+    "settings.data.diagnose": "生成诊断信息",
+    "settings.data.diagnose.hint":
+      "打包运行环境、数据库状态和最近的运行日志，遇到问题时把它发给开发者，可以更快定位原因。",
+    "settings.data.diagnose.done": "诊断包已生成，请查看浏览器的下载列表",
+    "settings.data.working": "处理中…",
     "settings.data.clear": "清除记住的登录密码",
     "settings.data.cleared": "已清除本机保存的登录密码",
     "settings.data.hint":
@@ -204,6 +213,15 @@ const dictionaries: Record<Language, Dict> = {
     "settings.cloud.save": "Save cloud address",
     "settings.cloud.saved": "Cloud address saved",
     "settings.section.data": "Data & privacy",
+    "settings.data.export": "Export all data",
+    "settings.data.export.hint":
+      "Pack classes, students, points and everything else into a single zip for moving to another computer or backing up to a USB drive. A restore guide is included.",
+    "settings.data.export.done": "Exported — check your browser downloads",
+    "settings.data.diagnose": "Generate diagnostics",
+    "settings.data.diagnose.hint":
+      "Bundles the runtime environment, database status and recent logs. Send it to the developer to speed up troubleshooting.",
+    "settings.data.diagnose.done": "Diagnostics ready — check your browser downloads",
+    "settings.data.working": "Working…",
     "settings.data.clear": "Clear remembered passwords",
     "settings.data.cleared": "Saved passwords on this device were cleared",
     "settings.data.hint":

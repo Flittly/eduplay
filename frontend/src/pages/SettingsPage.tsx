@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { RotateCw } from "lucide-react";
 import {
   checkCloudHealth,
+  downloadDiagnosis,
+  exportAllData,
   getPlatformSettings,
   updateCloudBaseUrl,
   updatePluginInstallDir
@@ -32,6 +34,8 @@ export default function SettingsPage({ token, userRole }: SettingsPageProps) {
   const [error, setError] = useState("");
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>("checking");
   const [ballMode, setBallMode] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
 
   const isTeacher = userRole === "TEACHER" || userRole === "SUPER_ADMIN";
 
@@ -105,6 +109,48 @@ export default function SettingsPage({ token, userRole }: SettingsPageProps) {
     clearSavedCredentials("local");
     clearSavedCredentials("cloud");
     setNotice(t("settings.data.cleared"));
+  }
+
+  /**
+   * 导出全量数据。后端用 H2 的 BACKUP TO 取一致快照（运行中直接复制 mv.db
+   * 可能拿到写了一半的文件），返回的 zip 里含数据库和一份中文恢复说明。
+   */
+  async function handleExportAll() {
+    if (exporting) {
+      return;
+    }
+    setExporting(true);
+    setNotice("");
+    setError("");
+    try {
+      await exportAllData(token);
+      setNotice(t("settings.data.export.done"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("settings.message.failed"));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  /**
+   * 生成诊断包。内容包含环境信息、各表行数和最近 200 行日志 —— 出问题时
+   * 让用户点一下就能把排查所需的东西一次发过来，比电话里问版本和路径快得多。
+   */
+  async function handleDiagnose() {
+    if (diagnosing) {
+      return;
+    }
+    setDiagnosing(true);
+    setNotice("");
+    setError("");
+    try {
+      await downloadDiagnosis(token);
+      setNotice(t("settings.data.diagnose.done"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("settings.message.failed"));
+    } finally {
+      setDiagnosing(false);
+    }
   }
 
   function handleThemeChange(next: Theme) {
@@ -325,6 +371,38 @@ export default function SettingsPage({ token, userRole }: SettingsPageProps) {
       {/* 数据与隐私 */}
       <section className="settings-card">
         <h2>{t("settings.section.data")}</h2>
+        {userRole === "SUPER_ADMIN" && (
+          <>
+            <div className="settings-row">
+              <div className="settings-row-label">
+                <strong>{t("settings.data.export")}</strong>
+                <span>{t("settings.data.export.hint")}</span>
+              </div>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => void handleExportAll()}
+                disabled={exporting}
+              >
+                {exporting ? t("settings.data.working") : t("settings.data.export")}
+              </button>
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-label">
+                <strong>{t("settings.data.diagnose")}</strong>
+                <span>{t("settings.data.diagnose.hint")}</span>
+              </div>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => void handleDiagnose()}
+                disabled={diagnosing}
+              >
+                {diagnosing ? t("settings.data.working") : t("settings.data.diagnose")}
+              </button>
+            </div>
+          </>
+        )}
         <div className="settings-row">
           <div className="settings-row-label">
             <strong>{t("settings.data.clear")}</strong>
