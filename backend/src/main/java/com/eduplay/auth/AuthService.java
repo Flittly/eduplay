@@ -242,7 +242,9 @@ public class AuthService {
             throw new BusinessException("UNAUTHORIZED", "请先登录");
         }
         // 一条 SQL 同时校验会话有效期并取出用户（原先分两次查：session 一次、user 一次）。
-        // 插件资源的每个文件请求都要走这里，一次开游戏 80~160 次，省掉一半查询。
+        // 每个带鉴权的 API 请求都会走到这里，join 一次取回可以少一次数据库往返。
+        // 插件资源（/api/v1/plugin/**）不经过本方法：它在 AuthFilter 白名单里，
+        // 由 PluginPlayTicketService 的纯内存票据校验，不查库。
         AppUser user = sessionRepository.findUserByToken(token, Instant.now())
                 .orElseThrow(() -> new BusinessException("UNAUTHORIZED", "登录状态已失效，请重新登录"));
 
