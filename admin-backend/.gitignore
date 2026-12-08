@@ -1,6 +1,7 @@
 target/
 data/
 logs/
+/*.log.*.gz
 plugins/
 .idea/
 .vscode/
