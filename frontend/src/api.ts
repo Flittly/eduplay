@@ -244,6 +244,80 @@ export async function exportStudentsFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/**
+ * 带鉴权地把后端生成的二进制文件下载到本地。
+ *
+ * 为什么不用 `<a href>` 直链：这类接口需要 Authorization 头，而浏览器导航请求
+ * 带不了自定义头。走 fetch + blob 反而更安全 —— 不必为了能点击就把接口加进
+ * AuthFilter 的白名单。
+ *
+ * 文件名由前端生成而不解析 Content-Disposition：后端为兼容性给的是 ASCII 名，
+ * 而用户看到的中文名在这里更好控制。
+ */
+async function downloadFromApi(
+  token: string,
+  path: string,
+  filename: string,
+  fallbackError: string
+): Promise<void> {
+  const response = await fetch(`${BASE_URL}${path}`, {
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+
+  if (!response.ok) {
+    let message = fallbackError;
+    try {
+      const body = (await response.json()) as ApiResponse<unknown>;
+      message = body.message || message;
+    } catch {
+      // 非 JSON 响应（例如反代返回的 HTML 错误页）时用默认提示
+    }
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  // 与 exportStudentsFile 同样的原因：立刻 revoke 会让部分浏览器拿不到内容
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function fileStamp(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return (
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `-${pad(now.getHours())}${pad(now.getMinutes())}`
+  );
+}
+
+/** 导出全量数据（数据库快照 + 恢复说明），用于换机、备份到 U 盘。 */
+export function exportAllData(token: string): Promise<void> {
+  return downloadFromApi(
+    token,
+    "/settings/export-data",
+    `EduPlay-数据导出-${fileStamp()}.zip`,
+    "导出失败"
+  );
+}
+
+/** 生成诊断包（环境信息 + 各表行数 + 最近日志），用于报障。 */
+export function downloadDiagnosis(token: string): Promise<void> {
+  return downloadFromApi(
+    token,
+    "/settings/diagnose",
+    `EduPlay-诊断-${fileStamp()}.zip`,
+    "生成诊断包失败"
+  );
+}
+
 export function addStudent(
   token: string,
   payload: {
