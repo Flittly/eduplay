@@ -9,10 +9,10 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
 
-public interface ToolListingRepository extends JpaRepository<ToolListing, String> {
-    List<ToolListing> findByActiveTrueOrderByToolCode();
+public interface ToolProductRepository extends JpaRepository<ToolProduct, String> {
+    List<ToolProduct> findByActiveTrueOrderByToolCode();
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select item from ToolListing item where item.toolCode = :code")
-    Optional<ToolListing> lockByCode(@Param("code") String code);
+    @Query("select item from ToolProduct item where item.toolCode = :code")
+    Optional<ToolProduct> lockByCode(@Param("code") String code);
 }

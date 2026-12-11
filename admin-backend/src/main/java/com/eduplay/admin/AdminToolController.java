@@ -5,7 +5,13 @@ import com.eduplay.game.ToolPackageCatalog;
 import com.eduplay.game.ToolStoreService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,7 +41,23 @@ public class AdminToolController {
 
     @PostMapping(value = "/packages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<ToolPackageCatalog.Tool> upload(@RequestParam("file") MultipartFile file) {
-        return ApiResponse.ok(tools.upload(file));
+        return ApiResponse.ok(tools.upload(null, file));
+    }
+
+    @PostMapping(value = "/{code}/packages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<ToolPackageCatalog.Tool> uploadVersion(@PathVariable String code,
+                                                             @RequestParam("file") MultipartFile file) {
+        return ApiResponse.ok(tools.upload(code, file));
+    }
+
+    @GetMapping("/{code}/{version}/package/export")
+    public ResponseEntity<Resource> export(@PathVariable String code, @PathVariable String version) {
+        var file = tools.exportPackage(code, version);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(file.getFileName().toString()).build().toString())
+                .body(new FileSystemResource(file));
     }
 
     @PutMapping("/{code}/listing")

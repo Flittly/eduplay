@@ -211,8 +211,8 @@ export default function GamesPage({ token }: GamesPageProps) {
                   <th>版本</th>
                   <th>状态</th>
                   <th>获取方式</th>
-                  <th>已拥有</th>
-                  <th>已安装</th>
+                  <th title="兑换或免费下载的教师账号数，按账号去重">已获取</th>
+                  <th title="已同步、当前装有此游戏的客户端数">已安装</th>
                   <th>版本数</th>
                   <th>操作</th>
                 </tr>
@@ -225,8 +225,8 @@ export default function GamesPage({ token }: GamesPageProps) {
                     <td>{game.version}</td>
                     <td>{game.status === "ACTIVE" ? "已上架" : "草稿"}</td>
                     <td>{accessModeLabels[game.accessMode ?? "CODE"]}</td>
-                    <td>{game.entitlementCount}</td>
-                    <td>{game.installCount}</td>
+                    <td>{game.acquiredCount ?? "—"}</td>
+                    <td>{game.installCount ?? "—"}</td>
                     <td>{game.packageVersionCount}</td>
                     <td>
                       <div className="row-actions">

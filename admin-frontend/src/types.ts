@@ -53,6 +53,8 @@ export interface AdminTool {
   publishedVersion: string | null;
   accessMode: StoreAccessMode;
   active: boolean;
+  acquiredCount: number;
+  installCount: number;
 }
 
 export interface AdminGame {
@@ -64,7 +66,7 @@ export interface AdminGame {
   accessMode: StoreAccessMode;
   status: string;
   version: string;
-  entitlementCount: number;
+  acquiredCount: number;
   installCount: number;
   packageVersionCount: number;
 }

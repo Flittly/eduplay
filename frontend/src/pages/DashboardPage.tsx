@@ -7,6 +7,7 @@ import {
 import InfoDialog from "../components/InfoDialog";
 import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
+import { syncPluginInstallations } from "../pluginUsage";
 import type { InstalledGame } from "../types";
 
 interface DashboardPageProps {
@@ -59,6 +60,7 @@ export default function DashboardPage({ token }: DashboardPageProps) {
     setNotice("");
     try {
       await uninstallGame(token, game.gameCode);
+      syncPluginInstallations(token);
       setGames(await listInstalledGames(token));
       setNotice(`已卸载：${game.name}`);
     } catch (err) {

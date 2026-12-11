@@ -13,7 +13,7 @@ import com.eduplay.game.GameProductRepository;
 import com.eduplay.game.GameTag;
 import com.eduplay.game.GameTagRepository;
 import com.eduplay.game.PluginPackageService;
-import com.eduplay.game.UserEntitlementRepository;
+import com.eduplay.game.PluginUsageService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,7 +44,7 @@ public class AdminGameService {
 
     private final GameProductRepository gameProductRepository;
     private final GamePackageRepository packageRepository;
-    private final UserEntitlementRepository entitlementRepository;
+    private final PluginUsageService usage;
     private final PluginPackageService pluginPackageService;
     private final GameTagRepository tagRepository;
     private final GameProductTagRepository productTagRepository;
@@ -53,14 +53,14 @@ public class AdminGameService {
     public AdminGameService(
             GameProductRepository gameProductRepository,
             GamePackageRepository packageRepository,
-            UserEntitlementRepository entitlementRepository,
+            PluginUsageService usage,
             PluginPackageService pluginPackageService,
             GameTagRepository tagRepository,
             GameProductTagRepository productTagRepository
     ) {
         this.gameProductRepository = gameProductRepository;
         this.packageRepository = packageRepository;
-        this.entitlementRepository = entitlementRepository;
+        this.usage = usage;
         this.pluginPackageService = pluginPackageService;
         this.tagRepository = tagRepository;
         this.productTagRepository = productTagRepository;
@@ -394,6 +394,7 @@ public class AdminGameService {
     }
 
     private GameResponse toResponse(GameProduct product) {
+        var counts = usage.gameCounts(product.getGameCode());
         return new GameResponse(
                 product.getId(),
                 product.getGameCode(),
@@ -403,8 +404,8 @@ public class AdminGameService {
                 product.getAccessMode(),
                 product.getStatus(),
                 product.getVersion(),
-                entitlementRepository.countByGameId(product.getId()),
-                0,
+                counts.acquired(),
+                counts.installed(),
                 packageRepository.findByGameIdOrderByVersionDesc(product.getId()).size()
         );
     }
@@ -444,7 +445,7 @@ public class AdminGameService {
             String accessMode,
             String status,
             String version,
-            long entitlementCount,
+            long acquiredCount,
             long installCount,
             long packageVersionCount
     ) {

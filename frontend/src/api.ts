@@ -651,6 +651,18 @@ export function cloudRegisterLocal(payload: {
   );
 }
 
+export function reportCloudInstallations(token: string, snapshot: {
+  clientId: string;
+  games: string[];
+  tools: string[];
+}): Promise<void> {
+  return request<void>("/store/installations", {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(snapshot)
+  }, CLOUD_BASE_URL);
+}
+
 export function cloudListStoreGames(token: string): Promise<StoreGame[]> {
   return request<StoreGame[]>(
     "/store/games",

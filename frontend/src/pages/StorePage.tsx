@@ -18,6 +18,7 @@ import {
 } from "../api";
 import InfoDialog from "../components/InfoDialog";
 import { useTranslation } from "../i18n";
+import { syncPluginInstallations } from "../pluginUsage";
 import {
   clearSavedCredentials,
   loadSavedCredentials,
@@ -210,6 +211,10 @@ export default function StorePage({ token }: StorePageProps) {
     }
   }
 
+  useEffect(() => {
+    if (cloudToken) syncPluginInstallations(token);
+  }, [token, cloudToken]);
+
   function handleCloudLogout() {
     setCloudToken(null);
     setCloudUser(null);
@@ -268,6 +273,7 @@ export default function StorePage({ token }: StorePageProps) {
         blob,
         `${game.gameCode}-${game.version}.zip`
       );
+      syncPluginInstallations(token);
       await loadStore(await loadInstalled());
     } catch (err) {
       if (handleCloudAuthError(err)) {
@@ -287,6 +293,7 @@ export default function StorePage({ token }: StorePageProps) {
     setError("");
     try {
       await uninstallGame(token, game.gameCode);
+      syncPluginInstallations(token);
       await loadStore(await loadInstalled());
     } catch (err) {
       setError(err instanceof Error ? err.message : "卸载失败");
@@ -635,6 +642,7 @@ function ToolStore({ token, cloudToken, onAuthError }: {
     setBusy(tool.toolCode);
     try {
       const result = await installStoreTool(token, cloudToken, tool);
+      syncPluginInstallations(token);
       setInstalled((items) => [...items.filter((item) => item.toolCode !== result.toolCode), result]);
     } catch (err) {
       if (!onAuthError(err)) setError(err instanceof Error ? err.message : t("plugins.loadFailed"));

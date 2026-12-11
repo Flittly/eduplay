@@ -35,6 +35,7 @@ public class CloudGameStoreService {
     private final PluginPackageService pluginPackageService;
     private final GameTagRepository tagRepository;
     private final GameProductTagRepository productTagRepository;
+    private final PluginUsageService usage;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     public CloudGameStoreService(
@@ -44,7 +45,8 @@ public class CloudGameStoreService {
             ActivationCodeRepository activationCodeRepository,
             PluginPackageService pluginPackageService,
             GameTagRepository tagRepository,
-            GameProductTagRepository productTagRepository
+            GameProductTagRepository productTagRepository,
+            PluginUsageService usage
     ) {
         this.gameProductRepository = gameProductRepository;
         this.entitlementRepository = entitlementRepository;
@@ -53,6 +55,7 @@ public class CloudGameStoreService {
         this.pluginPackageService = pluginPackageService;
         this.tagRepository = tagRepository;
         this.productTagRepository = productTagRepository;
+        this.usage = usage;
     }
 
     @Transactional(readOnly = true)
@@ -108,11 +111,12 @@ public class CloudGameStoreService {
         return new RedeemResult(game.getGameCode(), game.getName(), "ACTIVE");
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public byte[] downloadPackage(String gameCode) {
         AppUser teacher = requireTeacher();
         GameProduct game = getGame(gameCode);
-        if (!("FREE".equals(game.getAccessMode()) && "ACTIVE".equals(game.getStatus()))) {
+        boolean free = "FREE".equals(game.getAccessMode()) && "ACTIVE".equals(game.getStatus());
+        if (!free) {
             UserEntitlement entitlement = entitlementRepository
                     .findByUserIdAndGameId(teacher.getId(), game.getId())
                     .orElseThrow(() -> new BusinessException(
@@ -126,14 +130,17 @@ public class CloudGameStoreService {
         GamePackage gamePackage = packageRepository
                 .findLatestByGameId(game.getId())
                 .orElseThrow(() -> new BusinessException("PACKAGE_NOT_FOUND", "插件包不存在"));
+        byte[] bytes;
         try {
             byte[] original = Files.readAllBytes(
                     pluginPackageService.resolvePackage(gamePackage)
             );
-            return rewriteWithTags(original, game.getId());
+            bytes = rewriteWithTags(original, game.getId());
         } catch (Exception ex) {
             throw new BusinessException("PACKAGE_READ_FAILED", "插件包读取失败");
         }
+        if (free) usage.recordFreeDownload("GAME", gameCode, teacher.getId());
+        return bytes;
     }
 
     /**

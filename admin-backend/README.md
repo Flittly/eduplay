@@ -33,7 +33,7 @@ mvn spring-boot:run
 
 默认端口：`17070`，可通过 `SERVER_PORT` 环境变量覆盖。
 
-管理后台的「工具管理」支持上传 ZIP、选择上架版本以及免费或兑换后下载。ZIP 保存在 `EDUPLAY_TOOL_PACKAGE_DIR`，默认为 `./plugins/tools`。已有目录中的版本会列为可上架的版本。首次启动新版时，Flyway 的 V4 迁移会新增工具发布和兑换权益表，并把已有兑换码归为游戏。包格式见[商城与插件包](../docs/game-store-and-plugin.md)。
+管理后台的「工具管理」支持上传、导出 ZIP，选择上架版本以及免费或兑换后下载。ZIP 保存在 `EDUPLAY_TOOL_PACKAGE_DIR`，默认为 `./plugins/tools`。工具商品与发布设置记录在 `tool_product`，各版本的元信息、文件名、文件大小和 SHA-256 记录在 `tool_package`。V7 迁移会保留已有上架设置和兑换权益，后台启动时扫描目录补齐已有的 ZIP 版本记录。新增 ZIP 可通过管理后台上传即时登记，手动放入目录的包在下次重启后台时登记。包格式见[商城与插件包](../docs/game-store-and-plugin.md)。
 
 首次启动会自动创建管理员：
 

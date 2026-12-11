@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { importPluginZip } from "../api";
 import { useTranslation } from "../i18n";
+import { syncPluginInstallations } from "../pluginUsage";
 import type { ImportedPlugin } from "../types";
 
 export default function PluginImport({ token, onInstalled }: {
@@ -30,6 +31,7 @@ export default function PluginImport({ token, onInstalled }: {
     setProcessing(file.name);
     try {
       const plugin = await importPluginZip(token, file);
+      syncPluginInstallations(token);
       setImported(plugin);
       await onInstalled(plugin);
     } catch (err) {

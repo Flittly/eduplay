@@ -1,7 +1,6 @@
 package com.eduplay.game;
 
 import com.eduplay.common.BusinessException;
-import com.eduplay.common.NotFoundException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
@@ -54,23 +53,11 @@ public class ToolPackageCatalog {
         }
     }
 
-    Tool find(String code, String version) {
-        if (!validCode(code) || !validVersion(version)) return null;
-        Path file = directory.resolve(fileName(code, version));
-        return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? readPublishedFile(file) : null;
-    }
-
-    Tool require(String code, String version) {
-        Tool tool = find(code, version);
-        if (tool == null) throw new NotFoundException("工具包不存在");
-        return tool;
-    }
-
     Path path(Tool tool) {
         return directory.resolve(fileName(tool.toolCode(), tool.version()));
     }
 
-    synchronized Tool save(MultipartFile file) {
+    synchronized Tool save(String expectedCode, MultipartFile file) {
         if (file.isEmpty()) throw invalid("请选择工具 ZIP");
         Path staged = null;
         try {
@@ -80,6 +67,9 @@ public class ToolPackageCatalog {
             Tool tool;
             try (var zip = new ZipFile(staged.toFile())) {
                 tool = readManifest(zip);
+                if (expectedCode != null && !expectedCode.equals(tool.toolCode())) {
+                    throw invalid("ZIP 中的工具编号与所选工具不一致");
+                }
                 validateContents(zip);
             }
             Path target = path(tool);
@@ -193,7 +183,7 @@ public class ToolPackageCatalog {
         return version.length() <= 32 && version.matches(VERSION_PATTERN);
     }
 
-    private static int compareVersions(String first, String second) {
+    static int compareVersions(String first, String second) {
         String[] a = first.split("\\.");
         String[] b = second.split("\\.");
         for (int i = 0; i < a.length; i++) {

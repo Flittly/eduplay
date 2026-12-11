@@ -1,11 +1,14 @@
 package com.eduplay.game;
 
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -16,11 +19,15 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -28,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -57,6 +65,52 @@ class CloudToolStoreTests {
 
     @Autowired MockMvc mvc;
     @Autowired JsonMapper mapper;
+    @Autowired PluginPackageService checksums;
+
+    @Test
+    void migratesExistingToolsAndBackfillsVersionMetadata(@TempDir Path legacyPackages) throws Exception {
+        var dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:tool_products_upgrade;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/cloud").target("6").load().migrate();
+        var jdbc = JdbcClient.create(dataSource);
+        jdbc.sql("""
+                insert into app_user(id, username, created_at, updated_at)
+                values (1, 'legacy_teacher', current_timestamp, current_timestamp)
+                """).update();
+        jdbc.sql("""
+                insert into tool_listing(tool_code, published_version, access_mode, active)
+                values ('test-timer', '1.2.0', 'CODE', true)
+                """).update();
+        jdbc.sql("""
+                insert into tool_entitlement(user_id, tool_code, granted_at)
+                values (1, 'test-timer', current_timestamp)
+                """).update();
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/cloud").load().migrate();
+
+        var first = zip("1.2.0", true);
+        var newer = zip("1.10.0", true);
+        Files.write(legacyPackages.resolve("test-timer-1.2.0.zip"), first.getBytes());
+        Files.write(legacyPackages.resolve("test-timer-1.10.0.zip"), newer.getBytes());
+        var registry = new ToolPackageRegistry(new ToolPackageCatalog(legacyPackages.toString(), mapper), checksums, jdbc);
+        registry.run(null);
+        registry.run(null);
+
+        assertEquals(2L, jdbc.sql("select count(*) from tool_package").query(Long.class).single());
+        assertEquals(1L, jdbc.sql("select count(*) from tool_entitlement where tool_code = 'test-timer'")
+                .query(Long.class).single());
+        assertEquals("Test Timer", jdbc.sql("""
+                select name from tool_product
+                where active = true and access_mode = 'CODE' and published_version = '1.2.0'
+                """).query(String.class).single());
+
+        var approved = registry.require("test-timer", "1.2.0");
+        assertEquals(first.getSize(), approved.sizeBytes());
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(first.getBytes())),
+                approved.sha256());
+        assertEquals("test-timer-1.2.0.zip", jdbc.sql("""
+                select package_name from tool_package where tool_code = 'test-timer' and version = '1.2.0'
+                """).query(String.class).single());
+    }
 
     @Test
     void publishesRedeemsDownloadsAndUnpublishesTools() throws Exception {
@@ -69,15 +123,26 @@ class CloudToolStoreTests {
                 .andExpect(status().isForbidden());
         mvc.perform(multipart(ADMIN_TOOLS + "/packages").file(zip("2.0.0", false)).header("Authorization", admin))
                 .andExpect(status().isBadRequest());
-        for (var archive : new MockMultipartFile[]{first, zip("1.10.0", true)}) {
-            mvc.perform(multipart(ADMIN_TOOLS + "/packages").file(archive).header("Authorization", admin))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.toolCode").value("test-timer"));
-        }
+        mvc.perform(multipart(ADMIN_TOOLS + "/packages").file(first).header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.toolCode").value("test-timer"));
+        var newer = zip("1.10.0", true);
+        mvc.perform(multipart(ADMIN_TOOLS + "/wrong-tool/packages").file(newer).header("Authorization", admin))
+                .andExpect(status().isBadRequest());
+        String export = ADMIN_TOOLS + "/test-timer/1.10.0/package/export";
+        mvc.perform(get(export).header("Authorization", admin)).andExpect(status().isNotFound());
+        mvc.perform(multipart(ADMIN_TOOLS + "/test-timer/packages").file(newer).header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value("1.10.0"));
+        mvc.perform(get(export).header("Authorization", teacher)).andExpect(status().isForbidden());
+        mvc.perform(get(export).header("Authorization", admin))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", containsString("test-timer-1.10.0.zip")))
+                .andExpect(content().bytes(newer.getBytes()));
         mvc.perform(get(ADMIN_TOOLS).header("Authorization", admin))
                 .andExpect(jsonPath("$.data[0].versions[0]").value("1.10.0"));
         mvc.perform(get(TOOLS).header("Authorization", teacher)).andExpect(jsonPath("$.data").isEmpty());
 
         publish(admin, "1.2.0", "CODE");
+        mvc.perform(get(export).header("Authorization", admin)).andExpect(content().bytes(newer.getBytes()));
         mvc.perform(get(TOOLS).header("Authorization", teacher))
                 .andExpect(jsonPath("$.data[0].owned").value(false))
                 .andExpect(jsonPath("$.data[0].version").value("1.2.0"));
@@ -117,6 +182,22 @@ class CloudToolStoreTests {
 
         publish(admin, "1.2.0", "FREE");
         mvc.perform(get(DOWNLOAD).header("Authorization", other)).andExpect(status().isOk());
+        mvc.perform(get(DOWNLOAD).header("Authorization", other)).andExpect(status().isOk());
+        mvc.perform(get(DOWNLOAD).header("Authorization", teacher)).andExpect(status().isOk());
+
+        String snapshot = """
+                {"clientId":"11111111111111111111111111111111","games":[],"tools":["test-timer","test-timer"]}
+                """;
+        reportInstallations(teacher, snapshot);
+        reportInstallations(teacher, snapshot);
+        mvc.perform(get(ADMIN_TOOLS).header("Authorization", admin))
+                .andExpect(jsonPath("$.data[0].acquiredCount").value(2))
+                .andExpect(jsonPath("$.data[0].installCount").value(1));
+
+        reportInstallations(teacher, snapshot.replace("[\"test-timer\",\"test-timer\"]", "[]"));
+        mvc.perform(get(ADMIN_TOOLS).header("Authorization", admin))
+                .andExpect(jsonPath("$.data[0].acquiredCount").value(2))
+                .andExpect(jsonPath("$.data[0].installCount").value(0));
     }
 
     @Test
@@ -170,10 +251,24 @@ class CloudToolStoreTests {
         mvc.perform(get(download).header("Authorization", other))
                 .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM));
 
+        mvc.perform(get(download).header("Authorization", other)).andExpect(status().isOk());
+        reportInstallations(other, """
+                {"clientId":"22222222222222222222222222222222","games":["access-demo","unknown"],"tools":[]}
+                """);
+        mvc.perform(get(games).header("Authorization", admin))
+                .andExpect(jsonPath("$.data[?(@.gameCode == 'access-demo')].acquiredCount").value(org.hamcrest.Matchers.contains(2)))
+                .andExpect(jsonPath("$.data[?(@.gameCode == 'access-demo')].installCount").value(org.hamcrest.Matchers.contains(1)));
+
         updateGameAccess(access, admin, "CODE").andExpect(status().isOk());
         mvc.perform(get(download).header("Authorization", other))
                 .andExpect(jsonPath("$.code").value("ENTITLEMENT_REQUIRED"));
         mvc.perform(get(download).header("Authorization", teacher)).andExpect(status().isOk());
+    }
+
+    private void reportInstallations(String teacher, String snapshot) throws Exception {
+        mvc.perform(put("/api/v1/store/installations").header("Authorization", teacher)
+                        .contentType(MediaType.APPLICATION_JSON).content(snapshot))
+                .andExpect(status().isOk());
     }
 
     private ResultActions updateGameAccess(

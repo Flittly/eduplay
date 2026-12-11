@@ -137,10 +137,11 @@ export function adminTools(token: string): Promise<AdminTool[]> {
   return request("/tools", { headers: auth(token) });
 }
 
-export function adminUploadTool(token: string, file: File): Promise<{ toolCode: string; name: string; version: string }> {
+export function adminUploadTool(token: string, file: File, toolCode?: string): Promise<{ toolCode: string; name: string; version: string }> {
   const body = new FormData();
   body.append("file", file);
-  return request("/tools/packages", { method: "POST", headers: auth(token), body });
+  const path = toolCode ? `/tools/${encodeURIComponent(toolCode)}/packages` : "/tools/packages";
+  return request(path, { method: "POST", headers: auth(token), body });
 }
 
 export function adminPublishTool(token: string, code: string, version: string, accessMode: StoreAccessMode): Promise<void> {
@@ -277,8 +278,17 @@ function attachmentFileName(header: string | null, fallback: string): string {
   return plain ? plain[1] : fallback;
 }
 
-export async function adminExportTaggedPackage(token: string, gameCode: string) {
-  const response = await fetch(`${BASE_URL}/games/${gameCode}/package/export`, {
+export function adminExportTaggedPackage(token: string, gameCode: string) {
+  return exportPackage(token, `/games/${gameCode}/package/export`, `${gameCode}-tagged.zip`);
+}
+
+export function adminExportToolPackage(token: string, toolCode: string, version: string) {
+  const path = `/tools/${encodeURIComponent(toolCode)}/${encodeURIComponent(version)}/package/export`;
+  return exportPackage(token, path, `${toolCode}-${version}.zip`);
+}
+
+async function exportPackage(token: string, path: string, fallbackFileName: string) {
+  const response = await fetch(`${BASE_URL}${path}`, {
     headers: auth(token)
   });
   if (!response.ok) {
@@ -290,7 +300,7 @@ export async function adminExportTaggedPackage(token: string, gameCode: string) 
   link.href = url;
   link.download = attachmentFileName(
     response.headers.get("Content-Disposition"),
-    `${gameCode}-tagged.zip`
+    fallbackFileName
   );
   link.click();
   URL.revokeObjectURL(url);

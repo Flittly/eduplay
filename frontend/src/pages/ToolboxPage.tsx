@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { listInstalledTools, uninstallTool } from "../api";
 import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
+import { syncPluginInstallations } from "../pluginUsage";
 import type { ToolPlugin } from "../types";
 
 const builtInTools = [
@@ -35,6 +36,7 @@ export default function ToolboxPage({ token }: { token: string }) {
     setRemoving(tool.toolCode);
     try {
       await uninstallTool(token, tool.toolCode);
+      syncPluginInstallations(token);
       setTools((items) => items.filter((item) => item.toolCode !== tool.toolCode));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("plugins.loadFailed"));

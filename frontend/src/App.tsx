@@ -17,6 +17,7 @@ import ToolPluginPage from "./pages/ToolPluginPage";
 import SettingsPage from "./pages/SettingsPage";
 import { LanguageProvider } from "./i18n";
 import { ApiError, getCurrentUser, logout } from "./api";
+import { syncPluginInstallations } from "./pluginUsage";
 import type { User } from "./types";
 
 const USER_STORAGE_KEY = "eduplay.user";
@@ -82,6 +83,14 @@ export default function App() {
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    const sync = () => syncPluginInstallations(token);
+    sync();
+    window.addEventListener("online", sync);
+    return () => window.removeEventListener("online", sync);
   }, [token]);
 
   function handleAuthenticated(authToken: string, currentUser: User) {
