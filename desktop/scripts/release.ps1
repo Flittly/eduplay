@@ -28,29 +28,35 @@ try {
   Pop-Location
 }
 
-if (-not $env:ELECTRON_MIRROR) {
-  $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
-}
-if (-not $env:ELECTRON_BUILDER_BINARIES_MIRROR) {
-  $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
+if (-not $env:GITHUB_ACTIONS) {
+  if (-not $env:ELECTRON_MIRROR) {
+    $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+  }
+  if (-not $env:ELECTRON_BUILDER_BINARIES_MIRROR) {
+    $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
+  }
 }
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
-Write-Output '==> [3/5] Building EduPlay installer ...'
+Write-Output '==> [3/5] Extracting backend once & building EduPlay installer ...'
 Push-Location $desktopDir
 try {
-  npm run dist
+  node scripts/extract-backend.js
+  if ($LASTEXITCODE -ne 0) { throw 'backend extract failed' }
+  npx electron-builder --win nsis
   if ($LASTEXITCODE -ne 0) { throw 'electron-builder (nsis) failed' }
 } finally {
   Pop-Location
 }
 
 # Portable build goes to release-portable\ so it never clashes with the installer artifacts.
-Write-Output '==> [4/5] Building portable folder ...'
+Write-Output '==> [4/5] Building portable folder (reusing extracted backend) ...'
 Push-Location $desktopDir
 try {
-  npm run dist:portable
+  npx electron-builder --win dir -c.directories.output=release-portable
   if ($LASTEXITCODE -ne 0) { throw 'electron-builder (dir) failed' }
+  node scripts/rename-portable.js
+  if ($LASTEXITCODE -ne 0) { throw 'rename-portable failed' }
 } finally {
   Pop-Location
 }

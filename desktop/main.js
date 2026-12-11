@@ -476,18 +476,46 @@ function discoverPortsFromStorage() {
  * 它意味着这台机器上此前的本地设置（登录态 / 记住的密码 / 主题）读不回来了，
  * 用户看到的是「设置莫名其妙被重置」。留个痕，方便事后定位而不是靠猜。
  */
-function notePortDrift(previousPorts, port) {
+const MAX_AUX_LOG_BYTES = 512 * 1024;
+
+/** 带大小上限的辅助日志追加：超过 512 KB 自动轮转到 .1，避免长期使用无限膨胀。 */
+function appendRotatingLog(logPath, line) {
   try {
-    const dataDir = resolveDataDir();
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.appendFileSync(
-      path.join(dataDir, "port-history.log"),
-      `${new Date().toISOString()}  端口回退：${previousPorts.join(", ")} 均被占用 -> 改用 ${port}\n`,
-      "utf8"
-    );
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    try {
+      const stat = fs.statSync(logPath);
+      if (stat.size >= MAX_AUX_LOG_BYTES) {
+        fs.rmSync(`${logPath}.1`, { force: true });
+        fs.renameSync(logPath, `${logPath}.1`);
+      }
+    } catch {
+      // 首次写入或文件不存在时忽略
+    }
+    fs.appendFileSync(logPath, line, "utf8");
   } catch {
-    // 尽力而为
+    // 辅助日志写入失败不影响主流程
   }
+}
+
+process.on("uncaughtException", (err) => {
+  appendRotatingLog(
+    path.join(resolveDataDir(), "main-error.log"),
+    `[${new Date().toISOString()}] UNCAUGHT ${err?.stack || err}\n`
+  );
+});
+
+process.on("unhandledRejection", (reason) => {
+  appendRotatingLog(
+    path.join(resolveDataDir(), "main-error.log"),
+    `[${new Date().toISOString()}] UNHANDLED_REJECTION ${reason?.stack || reason}\n`
+  );
+});
+
+function notePortDrift(previousPorts, port) {
+  appendRotatingLog(
+    path.join(resolveDataDir(), "port-history.log"),
+    `${new Date().toISOString()}  端口回退：${previousPorts.join(", ")} 均被占用 -> 改用 ${port}\n`
+  );
 }
 
 async function resolveStablePort() {
@@ -1497,12 +1525,10 @@ function resolveBallLogo() {
 // 光靠 CSS 挡不住 ①②，所以在主进程里钉死尺寸 + 自检纠正，并把每次纠正
 // 连同当时的 DPI scale 写进 ball-debug.log，方便事后判断到底是哪一类。
 function ballLog(tag, detail) {
-  try {
-    const line = `[${new Date().toISOString()}] ${tag} ${detail}\n`;
-    fs.appendFileSync(path.join(app.getPath("userData"), "ball-debug.log"), line, "utf8");
-  } catch {
-    // 日志写不进去也不能影响球本身
-  }
+  appendRotatingLog(
+    path.join(app.getPath("userData"), "ball-debug.log"),
+    `[${new Date().toISOString()}] ${tag} ${detail}\n`
+  );
 }
 
 let ballSizeGuardTimer = null;
