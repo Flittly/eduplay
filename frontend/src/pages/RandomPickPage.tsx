@@ -1,4 +1,7 @@
+import { useEffect } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useFullscreen } from "../hooks/useFullscreen";
 import { useRandomPick } from "../hooks/useRandomPick";
 import { useTranslation } from "../i18n";
 
@@ -8,6 +11,7 @@ interface RandomPickPageProps {
 
 export default function RandomPickPage({ token }: RandomPickPageProps) {
   const { t } = useTranslation();
+  const { ref: pageRef, isFullscreen, toggleFullscreen } = useFullscreen();
   const {
     students,
     classList,
@@ -25,17 +29,49 @@ export default function RandomPickPage({ token }: RandomPickPageProps) {
     resetPicked
   } = useRandomPick(token);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.code !== "Space" || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!rolling && pool.length > 0) {
+        event.preventDefault();
+        pick();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [rolling, pool.length, pick]);
+
   return (
-    <div className="page-content">
+    <div ref={pageRef} className={`page-content tool-fullscreen-root${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="page-header">
         <div>
           <p className="page-kicker">{t("pages.randompick.kicker")}</p>
           <h1>{t("pages.randompick.title")}</h1>
           <p>{t("pages.randompick.subtitle")}</p>
         </div>
-        <div className="points-card">
-          <span>已抽到</span>
-          <strong>{sessionCount}</strong>
+        <div className="tool-header-right">
+          <button
+            type="button"
+            className="secondary toolbar-action"
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isFullscreen ? "退出全屏" : "全屏投屏"}
+          </button>
+          <div className="points-card">
+            <span>已抽到</span>
+            <strong>{sessionCount}</strong>
+          </div>
         </div>
       </header>
 
@@ -115,7 +151,7 @@ export default function RandomPickPage({ token }: RandomPickPageProps) {
               <>
                 <p className="pick-name pick-name-idle">？</p>
                 <p className="pick-no pick-no-idle">
-                  点击下方按钮开始随机点名
+                  点击下方按钮或按空格键开始随机点名
                 </p>
               </>
             )}

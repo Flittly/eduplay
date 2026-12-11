@@ -1,8 +1,51 @@
 import { useEffect, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { listStudentClasses, listStudents } from "../api";
+import { useFullscreen } from "../hooks/useFullscreen";
 import { useTranslation } from "../i18n";
 import type { Student } from "../types";
+
+const SEATING_STORAGE_PREFIX = "eduplay.seating.v1.";
+
+interface StoredSeating {
+  rows: number;
+  cols: number;
+  seats: (number | null)[];
+}
+
+function readStoredSeating(classKey: string): StoredSeating | null {
+  try {
+    const raw = localStorage.getItem(`${SEATING_STORAGE_PREFIX}${classKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSeating>;
+    if (
+      typeof parsed.rows === "number" &&
+      typeof parsed.cols === "number" &&
+      Array.isArray(parsed.seats)
+    ) {
+      return {
+        rows: parsed.rows,
+        cols: parsed.cols,
+        seats: parsed.seats.map((item) => (typeof item === "number" ? item : null))
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSeating(classKey: string, data: StoredSeating) {
+  try {
+    localStorage.setItem(
+      `${SEATING_STORAGE_PREFIX}${classKey}`,
+      JSON.stringify(data)
+    );
+  } catch {
+    // 忽略存储配额错误
+  }
+}
 
 interface SeatingPageProps {
   token: string;
@@ -53,6 +96,7 @@ function resizeSeats(
 
 export default function SeatingPage({ token }: SeatingPageProps) {
   const { t } = useTranslation();
+  const { ref: pageRef, isFullscreen, toggleFullscreen } = useFullscreen();
   const [students, setStudents] = useState<Student[]>([]);
   const [classList, setClassList] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState("ALL");
@@ -60,6 +104,7 @@ export default function SeatingPage({ token }: SeatingPageProps) {
   const [cols, setCols] = useState(8);
   const [seatAssignments, setSeatAssignments] = useState<(number | null)[]>([]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [selectedSeatIndex, setSelectedSeatIndex] = useState<number | null>(null);
   const [mode, setMode] = useState<"ordered" | "random">("ordered");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -92,12 +137,30 @@ export default function SeatingPage({ token }: SeatingPageProps) {
             : await listStudents(token, { className: selectedClass });
         if (!cancelled) {
           setStudents(result);
-          setSeatAssignments(
-            buildSeatsFromIds(
-              result.map((student) => student.id),
-              totalSeats
-            )
-          );
+          setSelectedSeatIndex(null);
+          const stored = readStoredSeating(selectedClass);
+          const validIds = new Set(result.map((s) => s.id));
+          if (stored && stored.rows > 0 && stored.cols > 0) {
+            setRows(stored.rows);
+            setCols(stored.cols);
+            const cleaned = stored.seats.map((id) =>
+              id !== null && validIds.has(id) ? id : null
+            );
+            setSeatAssignments(
+              resizeSeats(
+                cleaned,
+                stored.rows * stored.cols,
+                result.map((s) => s.id)
+              )
+            );
+          } else {
+            setSeatAssignments(
+              buildSeatsFromIds(
+                result.map((student) => student.id),
+                totalSeats
+              )
+            );
+          }
           setMode("ordered");
         }
       } catch (err) {
@@ -191,13 +254,44 @@ export default function SeatingPage({ token }: SeatingPageProps) {
     setDragIndex(null);
   }
 
+  useEffect(() => {
+    if (!loading && seatAssignments.length > 0 && rows > 0 && cols > 0) {
+      saveStoredSeating(selectedClass, { rows, cols, seats: seatAssignments });
+    }
+  }, [loading, selectedClass, rows, cols, seatAssignments]);
+
+  function handleSeatClick(seatIndex: number) {
+    if (selectedSeatIndex === null) {
+      if (seatAssignments[seatIndex] !== null) {
+        setSelectedSeatIndex(seatIndex);
+      }
+      return;
+    }
+    if (selectedSeatIndex === seatIndex) {
+      setSelectedSeatIndex(null);
+      return;
+    }
+    handleDrop(selectedSeatIndex, seatIndex);
+    setSelectedSeatIndex(null);
+  }
+
   return (
-    <div className="page-content">
+    <div ref={pageRef} className={`page-content tool-fullscreen-root${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="page-header">
         <div>
           <p className="page-kicker">{t("pages.seating.kicker")}</p>
           <h1>{t("pages.seating.title")}</h1>
-          <p>{t("pages.seating.subtitle")}</p>
+          <p>{t("pages.seating.subtitle")}（支持拖动或依次点击两个座位互换，自动保存）</p>
+        </div>
+        <div className="tool-header-right">
+          <button
+            type="button"
+            className="secondary toolbar-action"
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isFullscreen ? "退出全屏" : "全屏投屏"}
+          </button>
         </div>
       </header>
 
@@ -319,11 +413,12 @@ export default function SeatingPage({ token }: SeatingPageProps) {
                     key={`${rowIndex}-${colIndex}`}
                     className={`seat ${student ? "" : "seat-empty"} ${
                       dragIndex === seatIndex ? "seat-dragging" : ""
-                    }`}
+                    } ${selectedSeatIndex === seatIndex ? "seat-selected" : ""}`}
                     draggable={canDrag}
+                    onClick={() => handleSeatClick(seatIndex)}
                     title={
                       student
-                        ? `${student.name}（${rowIndex + 1}排${colIndex + 1}列），拖动可与他人交换`
+                        ? `${student.name}（${rowIndex + 1}排${colIndex + 1}列），拖动或点击另一个座位即可交换`
                         : `空位（${rowIndex + 1}排${colIndex + 1}列）`
                     }
                     onDragStart={(event) => {

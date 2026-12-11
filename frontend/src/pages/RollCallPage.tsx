@@ -1,8 +1,35 @@
 import { useEffect, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { listStudentClasses, listStudents } from "../api";
+import { useFullscreen } from "../hooks/useFullscreen";
 import { useTranslation } from "../i18n";
 import type { Student } from "../types";
+
+const ROLLCALL_STORAGE_PREFIX = "eduplay.rollcall.called.";
+
+function readCalledIds(classKey: string): Set<number> {
+  try {
+    const raw = localStorage.getItem(`${ROLLCALL_STORAGE_PREFIX}${classKey}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id): id is number => typeof id === "number"));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCalledIds(classKey: string, calledIds: number[]) {
+  try {
+    localStorage.setItem(
+      `${ROLLCALL_STORAGE_PREFIX}${classKey}`,
+      JSON.stringify(calledIds)
+    );
+  } catch {
+    // 忽略存储配额错误
+  }
+}
 
 interface RollCallPageProps {
   token: string;
@@ -10,6 +37,7 @@ interface RollCallPageProps {
 
 export default function RollCallPage({ token }: RollCallPageProps) {
   const { t } = useTranslation();
+  const { ref: pageRef, isFullscreen, toggleFullscreen } = useFullscreen();
   const [students, setStudents] = useState<Student[]>([]);
   const [classList, setClassList] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState("ALL");
@@ -42,7 +70,14 @@ export default function RollCallPage({ token }: RollCallPageProps) {
             : await listStudents(token, { className: selectedClass });
         if (!cancelled) {
           setStudents(result);
-          setPendingIds(new Set(result.map((student) => student.id)));
+          const storedCalled = readCalledIds(selectedClass);
+          setPendingIds(
+            new Set(
+              result
+                .filter((student) => !storedCalled.has(student.id))
+                .map((student) => student.id)
+            )
+          );
         }
       } catch (err) {
         if (!cancelled) {
@@ -71,8 +106,17 @@ export default function RollCallPage({ token }: RollCallPageProps) {
       } else {
         next.add(studentId);
       }
+      saveCalledIds(
+        selectedClass,
+        students.filter((s) => !next.has(s.id)).map((s) => s.id)
+      );
       return next;
     });
+  }
+
+  function resetAll() {
+    setPendingIds(new Set(students.map((student) => student.id)));
+    saveCalledIds(selectedClass, []);
   }
 
   const calledStudents = students.filter(
@@ -83,16 +127,26 @@ export default function RollCallPage({ token }: RollCallPageProps) {
   );
 
   return (
-    <div className="page-content">
+    <div ref={pageRef} className={`page-content tool-fullscreen-root${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="page-header">
         <div>
           <p className="page-kicker">{t("pages.rollcall.kicker")}</p>
           <h1>{t("pages.rollcall.title")}</h1>
           <p>{t("pages.rollcall.subtitle")}</p>
         </div>
-        <div className="points-card">
-          <span>已点名</span>
-          <strong>{calledStudents.length}</strong>
+        <div className="tool-header-right">
+          <button
+            type="button"
+            className="secondary toolbar-action"
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isFullscreen ? "退出全屏" : "全屏投屏"}
+          </button>
+          <div className="points-card">
+            <span>已点名</span>
+            <strong>{calledStudents.length}</strong>
+          </div>
         </div>
       </header>
 
@@ -120,9 +174,7 @@ export default function RollCallPage({ token }: RollCallPageProps) {
           <button
             className="secondary"
             disabled={calledStudents.length === 0}
-            onClick={() =>
-              setPendingIds(new Set(students.map((student) => student.id)))
-            }
+            onClick={resetAll}
           >
             全部重置为未点名
           </button>

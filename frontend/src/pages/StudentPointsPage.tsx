@@ -78,8 +78,86 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
   // 积分流水（还可能是 MANUAL_DEDUCT），必须让「空」和「0」区分开。
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
+  const [quickBusyId, setQuickBusyId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
   const requestSeqRef = useRef(0);
   const { showToast } = useFeedback();
+
+  async function handleQuickAdjust(student: Student, delta: number) {
+    if (quickBusyId !== null || batchBusy) return;
+    setQuickBusyId(student.id);
+    setError("");
+    try {
+      await adjustStudentPoints(token, student.id, {
+        amount: delta,
+        reason: delta > 0 ? "课堂快捷加分" : "课堂快捷扣分",
+        requestId: createRequestId()
+      });
+      await reload();
+      showToast(
+        `${student.name} ${delta > 0 ? `+${delta}` : delta} 分`,
+        "success"
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "快捷调整积分失败");
+    } finally {
+      setQuickBusyId(null);
+    }
+  }
+
+  async function handleBatchAdjust(delta: number) {
+    if (selectedIds.size === 0 || batchBusy) return;
+    setBatchBusy(true);
+    setError("");
+    const targets = students.filter((s) => selectedIds.has(s.id));
+    let ok = 0;
+    try {
+      for (const student of targets) {
+        await adjustStudentPoints(token, student.id, {
+          amount: delta,
+          reason: delta > 0 ? "课堂批量加分" : "课堂批量扣分",
+          requestId: createRequestId()
+        });
+        ok += 1;
+      }
+      setSelectedIds(new Set());
+      await reload();
+      showToast(
+        `已为 ${ok} 名学生批量 ${delta > 0 ? `+${delta}` : delta} 分`,
+        "success"
+      );
+    } catch (err) {
+      await reload();
+      setError(
+        err instanceof Error
+          ? `已成功 ${ok} 人，后续失败：${err.message}`
+          : "批量调整积分失败"
+      );
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  function toggleSelectStudent(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    if (
+      sortedStudents.length > 0 &&
+      sortedStudents.every((s) => selectedIds.has(s.id))
+    ) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(sortedStudents.map((s) => s.id)));
+    }
+  }
 
   function createRequestId(): string {
     return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -311,6 +389,43 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
             </button>
           ))}
         </div>
+        {selectedIds.size > 0 && (
+          <div className="batch-bar">
+            <span>已选 {selectedIds.size} 名学生</span>
+            <button
+              type="button"
+              className="primary"
+              disabled={batchBusy}
+              onClick={() => void handleBatchAdjust(1)}
+            >
+              {batchBusy ? "处理中..." : "批量 +1"}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={batchBusy}
+              onClick={() => void handleBatchAdjust(2)}
+            >
+              批量 +2
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={batchBusy}
+              onClick={() => void handleBatchAdjust(-1)}
+            >
+              批量 -1
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={batchBusy}
+              onClick={() => setSelectedIds(new Set())}
+            >
+              取消选择
+            </button>
+          </div>
+        )}
         {loading ? (
           <p>正在加载学生...</p>
         ) : students.length === 0 ? (
@@ -321,6 +436,17 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
           <table className="result-table">
             <thead>
               <tr>
+                <th style={{ width: 36 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="全选学生"
+                    checked={
+                      sortedStudents.length > 0 &&
+                      sortedStudents.every((s) => selectedIds.has(s.id))
+                    }
+                    onChange={toggleSelectAll}
+                  />
+                </th>
                 <th>
                   <button
                     className="sort-button"
@@ -359,12 +485,38 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
             <tbody>
               {sortedStudents.map((student) => (
                 <tr key={student.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${student.name}`}
+                      checked={selectedIds.has(student.id)}
+                      onChange={() => toggleSelectStudent(student.id)}
+                    />
+                  </td>
                   <td>{student.name}</td>
                   <td>{student.studentNo}</td>
                   <td>{student.className ?? "-"}</td>
                   <td>{student.totalPoints}</td>
                   <td>
                     <div className="class-actions">
+                      <span className="quick-points-group">
+                        <button
+                          type="button"
+                          className="quick-point-btn is-plus"
+                          disabled={quickBusyId === student.id || batchBusy}
+                          onClick={() => void handleQuickAdjust(student, 1)}
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          className="quick-point-btn is-minus"
+                          disabled={quickBusyId === student.id || batchBusy}
+                          onClick={() => void handleQuickAdjust(student, -1)}
+                        >
+                          -1
+                        </button>
+                      </span>
                       <button
                         type="button"
                         disabled={loadingDetailId === student.id}

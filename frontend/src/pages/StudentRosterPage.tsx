@@ -1,5 +1,5 @@
 import { Download, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   addStudent,
@@ -24,6 +24,9 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
   const [students, setStudents] = useState<Student[]>([]);
   const [classList, setClassList] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState("ALL");
+  const [searchText, setSearchText] = useState("");
+  const [sortKey, setSortKey] = useState<"name" | "studentNo" | "className" | "totalPoints" | null>(null);
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -226,6 +229,45 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
     }
   }
 
+  function handleSort(key: "name" | "studentNo" | "className" | "totalPoints") {
+    if (sortKey === key) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDirection("asc");
+    }
+  }
+
+  function sortIndicator(key: "name" | "studentNo" | "className" | "totalPoints") {
+    if (sortKey !== key) return " ↕";
+    return sortDirection === "asc" ? " ↑" : " ↓";
+  }
+
+  const displayedStudents = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    const filtered = q
+      ? students.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.studentNo.toLowerCase().includes(q) ||
+            (s.className ?? "").toLowerCase().includes(q)
+        )
+      : students;
+    if (!sortKey) return filtered;
+    const dir = sortDirection === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortKey === "totalPoints") {
+        return (a.totalPoints - b.totalPoints) * dir;
+      }
+      return (
+        String(a[sortKey] ?? "").localeCompare(String(b[sortKey] ?? ""), "zh-CN", {
+          numeric: true,
+          sensitivity: "base"
+        }) * dir
+      );
+    });
+  }, [students, searchText, sortKey, sortDirection]);
+
   return (
     <div className="page-content">
       <header className="page-header">
@@ -335,7 +377,15 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
       </section>
 
       <section className="panel">
-        <h2>学生名单</h2>
+        <div className="section-header">
+          <h2>学生名单</h2>
+          <input
+            value={searchText}
+            onChange={(event) => setSearchText(event.target.value)}
+            placeholder="搜索姓名 / 学号 / 班级"
+            style={{ maxWidth: 240 }}
+          />
+        </div>
         <div className="class-tabs">
           <button
             className={selectedClass === "ALL" ? "active" : ""}
@@ -355,21 +405,53 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
         </div>
         {loading ? (
           <p>正在加载学生...</p>
-        ) : students.length === 0 ? (
-          <p className="panel-empty">还没有学生，请先导入或添加。</p>
+        ) : displayedStudents.length === 0 ? (
+          <p className="panel-empty">没有匹配的学生记录。</p>
         ) : (
           <table className="result-table">
             <thead>
               <tr>
-                <th>姓名</th>
-                <th>学号</th>
-                <th>班级</th>
-                <th>积分</th>
+                <th>
+                  <button
+                    type="button"
+                    className="sort-button"
+                    onClick={() => handleSort("name")}
+                  >
+                    姓名{sortIndicator("name")}
+                  </button>
+                </th>
+                <th>
+                  <button
+                    type="button"
+                    className="sort-button"
+                    onClick={() => handleSort("studentNo")}
+                  >
+                    学号{sortIndicator("studentNo")}
+                  </button>
+                </th>
+                <th>
+                  <button
+                    type="button"
+                    className="sort-button"
+                    onClick={() => handleSort("className")}
+                  >
+                    班级{sortIndicator("className")}
+                  </button>
+                </th>
+                <th>
+                  <button
+                    type="button"
+                    className="sort-button"
+                    onClick={() => handleSort("totalPoints")}
+                  >
+                    积分{sortIndicator("totalPoints")}
+                  </button>
+                </th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {students.map((student) => (
+              {displayedStudents.map((student) => (
                 <tr key={student.id}>
                   <td>{student.name}</td>
                   <td>{student.studentNo}</td>

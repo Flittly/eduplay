@@ -3388,6 +3388,61 @@ button.danger:disabled {
   cursor: not-allowed;
 }
 
+/* 教室投屏全屏与触控排座增强 */
+.tool-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tool-fullscreen-root:fullscreen {
+  background: var(--paper);
+  padding: 24px 32px;
+  overflow: auto;
+  min-height: 100vh;
+}
+
+.seat-selected {
+  outline: 3px solid var(--pink);
+  outline-offset: -3px;
+  background: #fff0f4 !important;
+  box-shadow: 4px 4px 0 var(--pink) !important;
+}
+
+.quick-points-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quick-point-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+}
+
+.quick-point-btn.is-plus:hover:not(:disabled) {
+  background: #e9f9ef;
+}
+
+.quick-point-btn.is-minus:hover:not(:disabled) {
+  background: #ffecee;
+}
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 2px solid var(--ink);
+  background: #eef4ff;
+}
+
 /* ===== 设置页 ===== */
 .settings-page {
   display: flex;

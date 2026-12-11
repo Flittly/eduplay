@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Eye, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Eye, Maximize2, Minimize2, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useFullscreen } from "../hooks/useFullscreen";
 import { useTranslation } from "../i18n";
 
 /** 奖品设置单独存在本机：老师配一次，之后每节课直接用，不必重复录入。 */
@@ -106,6 +107,7 @@ function dealPackets(prizes: string[], total: number): Packet[] {
 
 export default function RedPacketPage() {
   const { t } = useTranslation();
+  const { ref: pageRef, isFullscreen, toggleFullscreen } = useFullscreen();
   const [rows, setRows] = useState<PrizeRow[]>(readStoredRows);
   /** null = 红包总数自动跟随奖品份数；一旦老师手填，就以手填值为准。 */
   const [packetOverride, setPacketOverride] = useState<number | null>(null);
@@ -450,27 +452,37 @@ export default function RedPacketPage() {
   }
 
   return (
-    <div className="page-content">
+    <div ref={pageRef} className={`page-content tool-fullscreen-root${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="page-header">
         <div>
           <p className="page-kicker">{t("pages.redpacket.kicker")}</p>
           <h1>{t("pages.redpacket.title")}</h1>
           <p>{t("pages.redpacket.subtitle")}</p>
         </div>
-        <div className="points-card">
-          {packets ? (
-            <>
-              <span>已开红包</span>
-              <strong>
-                {openedCount} / {packets.length}
-              </strong>
-            </>
-          ) : (
-            <>
-              <span>奖品份数</span>
-              <strong>{totalPrizes}</strong>
-            </>
-          )}
+        <div className="tool-header-right">
+          <button
+            type="button"
+            className="secondary toolbar-action"
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {isFullscreen ? "退出全屏" : "全屏投屏"}
+          </button>
+          <div className="points-card">
+            {packets ? (
+              <>
+                <span>已开红包</span>
+                <strong>
+                  {openedCount} / {packets.length}
+                </strong>
+              </>
+            ) : (
+              <>
+                <span>奖品份数</span>
+                <strong>{totalPrizes}</strong>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
