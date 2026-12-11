@@ -1,3 +1,4 @@
+import { useModalPresence } from "../modalStore";
 import type { GameTag } from "../types";
 
 export const PLATFORM_DEVELOPER = "奇偶瓜肥实验室";
@@ -16,6 +17,7 @@ interface InfoDialogProps {
 }
 
 export default function InfoDialog({ game, onClose }: InfoDialogProps) {
+  useModalPresence(true);
   return (
     <div className="modal-mask" onClick={onClose}>
       <div

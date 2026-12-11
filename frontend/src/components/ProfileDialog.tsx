@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { updateProfile } from "../api";
+import { useModalPresence } from "../modalStore";
 import type { User } from "../types";
 
 interface ProfileDialogProps {
@@ -15,6 +16,7 @@ export default function ProfileDialog({
   onClose,
   onUpdated
 }: ProfileDialogProps) {
+  useModalPresence(true);
   const [nickname, setNickname] = useState(user.nickname);
   const [phone, setPhone] = useState(user.phone ?? "");
   const [email, setEmail] = useState(user.email ?? "");

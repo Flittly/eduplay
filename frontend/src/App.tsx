@@ -1,25 +1,26 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import AppLayout from "./layout/AppLayout";
-import ClassesPage from "./pages/ClassesPage";
-import DashboardPage from "./pages/DashboardPage";
-import GamePage from "./pages/GamePage";
-import LoginPage from "./pages/LoginPage";
-import RedPacketPage from "./pages/RedPacketPage";
-import RollCallPage from "./pages/RollCallPage";
-import RandomPickPage from "./pages/RandomPickPage";
-import SeatingPage from "./pages/SeatingPage";
-import StorePage from "./pages/StorePage";
-import StudentPointsPage from "./pages/StudentPointsPage";
-import StudentRosterPage from "./pages/StudentRosterPage";
-import ToolboxPage from "./pages/ToolboxPage";
-import ToolPluginPage from "./pages/ToolPluginPage";
-import SettingsPage from "./pages/SettingsPage";
 import { LanguageProvider } from "./i18n";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ApiError, getCurrentUser, logout, setUnauthorizedHandler } from "./api";
 import { syncPluginInstallations } from "./pluginUsage";
 import type { User } from "./types";
+
+const ClassesPage = lazy(() => import("./pages/ClassesPage"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const GamePage = lazy(() => import("./pages/GamePage"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const RedPacketPage = lazy(() => import("./pages/RedPacketPage"));
+const RollCallPage = lazy(() => import("./pages/RollCallPage"));
+const RandomPickPage = lazy(() => import("./pages/RandomPickPage"));
+const SeatingPage = lazy(() => import("./pages/SeatingPage"));
+const StorePage = lazy(() => import("./pages/StorePage"));
+const StudentPointsPage = lazy(() => import("./pages/StudentPointsPage"));
+const StudentRosterPage = lazy(() => import("./pages/StudentRosterPage"));
+const ToolboxPage = lazy(() => import("./pages/ToolboxPage"));
+const ToolPluginPage = lazy(() => import("./pages/ToolPluginPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 
 const USER_STORAGE_KEY = "eduplay.user";
 const TOKEN_STORAGE_KEY = "eduplay.token";
@@ -122,7 +123,14 @@ export default function App() {
   return (
     <ErrorBoundary>
       <LanguageProvider>
-        <Routes>
+        <Suspense
+          fallback={
+            <div className="page-content">
+              <p className="panel-empty">正在加载页面...</p>
+            </div>
+          }
+        >
+          <Routes>
         <Route
           path="/login"
           element={
@@ -258,7 +266,8 @@ export default function App() {
           path="*"
           element={<Navigate to={user ? "/" : "/login"} replace />}
         />
-        </Routes>
+          </Routes>
+        </Suspense>
       </LanguageProvider>
     </ErrorBoundary>
   );

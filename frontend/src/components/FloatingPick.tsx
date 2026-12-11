@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { useHasOpenModal } from "../modalStore";
 import { useRandomPick } from "../hooks/useRandomPick";
 
 interface FloatingPickProps {
@@ -144,25 +145,11 @@ function useOverlayRoot(): HTMLElement {
 
 /**
  * 当前是否有模态弹窗打开。
- *
- * 项目里的 `.modal-mask`（z-index 20）来自 6 处不同页面/组件，要让浮窗在
- * 它们打开时让位，从 React 侧收集这个状态就得新加一层 context 并改遍 6 个页面。
- * 这里反过来看 DOM：反正遮罩一定会进 DOM，直接观察它即可，改动只落在这一个文件里。
+ * 通过轻量的 modalStore 订阅，避免在 document.body 上挂载全局 MutationObserver
+ * 导致页面内每次表格/动画渲染都触发全树扫描。
  */
 function useModalOpen(): boolean {
-  const [open, setOpen] = useState(
-    () => document.querySelector(".modal-mask") !== null
-  );
-
-  useEffect(() => {
-    const sync = () => setOpen(document.querySelector(".modal-mask") !== null);
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true });
-    sync();
-    return () => observer.disconnect();
-  }, []);
-
-  return open;
+  return useHasOpenModal();
 }
 
 /**
@@ -218,6 +205,7 @@ export default function FloatingPick({ token }: FloatingPickProps) {
   const [dragging, setDragging] = useState(false);
 
   const dragRef = useRef<DragState | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const detachRef = useRef<(() => void) | null>(null);
   /** 拖动结束时浏览器会补一个 click，用它把那次点击吃掉，免得顺带把面板收起来 */
   const suppressClickRef = useRef(false);
@@ -256,6 +244,10 @@ export default function FloatingPick({ token }: FloatingPickProps) {
   );
 
   function detachDragListeners() {
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
     if (detachRef.current) {
       detachRef.current();
       detachRef.current = null;
@@ -295,7 +287,14 @@ export default function FloatingPick({ token }: FloatingPickProps) {
       drag.moved = true;
       setDragging(true);
     }
-    setRatio(ratioFromPointer(drag, clientX, clientY));
+    if (dragRafRef.current === null) {
+      dragRafRef.current = requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        const current = dragRef.current;
+        if (!current) return;
+        setRatio(ratioFromPointer(current, current.lastX, current.lastY));
+      });
+    }
   }
 
   /**
@@ -413,7 +412,15 @@ export default function FloatingPick({ token }: FloatingPickProps) {
       className={`fp-dock${open ? " is-open" : ""}${
         inFullscreen ? " is-fullscreen" : ""
       }${dragging ? " is-dragging" : ""}`}
-      style={anchor ? { right: anchor.right, bottom: anchor.bottom } : undefined}
+      style={
+        anchor
+          ? {
+              right: 0,
+              bottom: 0,
+              transform: `translate3d(${-anchor.right}px, ${-anchor.bottom}px, 0)`
+            }
+          : undefined
+      }
     >
       {open && (
         <section className="fp-window" role="region" aria-label="随机点名">
