@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to publish assets for
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -16,6 +21,22 @@ jobs:
     steps:
       - name: Checkout monorepo
         uses: actions/checkout@v4
+
+      - name: Verify source for an existing release
+        if: inputs.release_tag != ''
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "v$version" -or $env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw 'The release tag must match the desktop package version.'
+          }
+          $tagRef = "refs/tags/$env:RELEASE_TAG"
+          git fetch --no-tags origin $tagRef
+          if ($LASTEXITCODE -ne 0) { throw 'The release tag must already exist on origin.' }
+          git diff --exit-code FETCH_HEAD HEAD -- . ':(exclude).github/workflows/build-desktop.yml' ':(exclude)desktop/scripts/release.ps1'
+          if ($LASTEXITCODE -ne 0) { throw 'Application source differs from the existing release tag.' }
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -53,9 +74,11 @@ jobs:
           Compress-Archive -Path $portableDir -DestinationPath $zipPath
 
       - name: Upload release assets
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          fail_on_unmatched_files: true
           files: |
             desktop/release/EduPlay Setup *.exe
             desktop/release/EduPlay Setup *.exe.blockmap

@@ -53,7 +53,7 @@ try {
 Write-Output '==> [4/5] Building portable folder (reusing extracted backend) ...'
 Push-Location $desktopDir
 try {
-  npx electron-builder --win dir -c.directories.output=release-portable
+  npx electron-builder --win dir '-c.directories.output=release-portable'
   if ($LASTEXITCODE -ne 0) { throw 'electron-builder (dir) failed' }
   node scripts/rename-portable.js
   if ($LASTEXITCODE -ne 0) { throw 'rename-portable failed' }
