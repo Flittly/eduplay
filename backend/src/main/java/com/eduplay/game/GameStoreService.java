@@ -19,10 +19,12 @@ import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -668,6 +670,9 @@ public class GameStoreService {
             return;
         }
         productTagRepository.deleteByGameId(product.getId());
+        // 必须立刻 flush：Hibernate 默认先 INSERT 后 DELETE，
+        // 重装/升级保留已有标签时会与联合主键 pk_game_product_tag 冲突报 409。
+        productTagRepository.flush();
         Map<String, String> mapping = Map.of(
                 "grades", "GRADE",
                 "textbooks", "TEXTBOOK",
@@ -677,18 +682,24 @@ public class GameStoreService {
         // 排序号基数只查一次：原先每遇到一个新标签就 tagRepository.count() 一次，
         // 一个包带 12 个新标签就是 12 次全表 count（而且每次都得到同一个数）。
         int[] nextSortOrder = {(int) tagRepository.count()};
+        Set<String> seenTagCodes = new HashSet<>();
         mapping.forEach((key, category) -> {
             JsonNode values = tagsNode.path(key);
             if (!values.isArray()) {
                 return;
             }
             values.forEach(value -> {
-                String name = value.asText("").trim();
-                if (name.isBlank()) {
+                String rawName = value.asText("").trim();
+                if (rawName.isBlank()) {
                     return;
                 }
-                String code = category + "_"
+                String name = rawName.length() > 64 ? rawName.substring(0, 64) : rawName;
+                String rawCode = category + "_"
                         + name.replaceAll("\\s+", "_").toUpperCase(Locale.ROOT);
+                String code = rawCode.length() > 64 ? rawCode.substring(0, 64) : rawCode;
+                if (!seenTagCodes.add(code)) {
+                    return;
+                }
                 GameTag tag = tagRepository.findByCode(code).orElseGet(() -> {
                     GameTag created = new GameTag();
                     created.setCategory(category);

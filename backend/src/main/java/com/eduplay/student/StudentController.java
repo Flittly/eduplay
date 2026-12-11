@@ -186,9 +186,9 @@ public class StudentController {
 
     public record AdjustPointsRequest(
             int amount,
-            @Size(max = 64, message = "原因不能超过64位")
+            @Size(max = 32, message = "原因不能超过32位")
             String reason,
-            @Size(max = 64, message = "请求标识不能超过64位")
+            @Size(max = 36, message = "请求标识不能超过36位")
             String requestId
     ) {
     }

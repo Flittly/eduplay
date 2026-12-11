@@ -171,11 +171,19 @@ public class StudentService {
         List<Student> students;
 
         if (keyword != null && !keyword.isBlank()) {
+            String trimmedKeyword = keyword.trim();
             students = studentRepository
                     .findByTeacherIdAndNameContainingIgnoreCaseOrderByNameAsc(
                             teacherId,
-                            keyword.trim()
+                            trimmedKeyword
                     );
+            if (className != null && !className.isBlank()) {
+                String trimmedClass = className.trim();
+                students = students.stream()
+                        .filter(s -> s.getClassName() != null
+                                && s.getClassName().equalsIgnoreCase(trimmedClass))
+                        .toList();
+            }
         } else if (className != null && !className.isBlank()) {
             students = studentRepository
                     .findByTeacherIdAndClassNameIgnoreCaseOrderByNameAsc(
@@ -506,6 +514,8 @@ public class StudentService {
 
         if (name.isBlank()) {
             errors.add("姓名不能为空");
+        } else if (name.length() > 64) {
+            errors.add("姓名不能超过64位");
         }
         if (studentNo.isBlank()) {
             errors.add("学号不能为空");
@@ -580,7 +590,7 @@ public class StudentService {
                         : cellText(row.getCell(classNameIndex), formatter).trim();
                 int initialPoints = pointsIndex < 0
                         ? 0
-                        : parseInt(cellText(row.getCell(pointsIndex), formatter), rowIndex);
+                        : parseInt(cellText(row.getCell(pointsIndex), formatter), rowIndex + 1);
 
                 rows.add(new StudentRow(
                         rowIndex + 1,
@@ -595,8 +605,10 @@ public class StudentService {
                 throw new BusinessException("EMPTY_SHEET", "Excel 中没有学生数据");
             }
             return rows;
-        } catch (IOException ex) {
-            throw new BusinessException("FILE_READ_ERROR", "Excel 文件读取失败");
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (IOException | RuntimeException ex) {
+            throw new BusinessException("INVALID_EXCEL", "Excel 文件格式无效或无法读取，请使用标准 .xlsx / .xls 文件");
         }
     }
 

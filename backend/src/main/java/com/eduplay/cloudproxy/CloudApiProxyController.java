@@ -1,46 +1,48 @@
 package com.eduplay.cloudproxy;
 
+import com.eduplay.settings.SettingsService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.IOException;
-import java.net.HttpURLConnection;
+import java.io.InputStream;
 import java.net.URI;
-import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
+/**
+ * 云端商城反向代理：
+ * 使用 JDK HttpClient 实现流式转发、原生支持 PATCH、显式禁止自动重定向以透传 Location，
+ * 并将上游超时与连接异常映射为 504 / 502，避免堆内存整包缓冲和连接泄漏。
+ */
 @RestController
 @RequestMapping("/cloud-api")
 @Profile("local")
 public class CloudApiProxyController {
 
-    private static final List<String> FORWARD_HEADERS = List.of(
-            "Authorization",
-            "Content-Type"
+    private static final Logger log = LoggerFactory.getLogger(CloudApiProxyController.class);
+
+    private static final Set<String> FORWARD_REQUEST_HEADERS = Set.of(
+            "authorization",
+            "content-type",
+            "accept"
     );
 
-    /**
-     * 需要原样回传给浏览器的响应头。
-     *
-     * <p>原先只回传 {@code Content-Type}：
-     * <ul>
-     *   <li>云端返回 302 → 浏览器拿不到 {@code Location}，代理直接把状态码透传成 302 但
-     *       没有跳转目标，前端只能看到一个空响应；</li>
-     *   <li>云端 401 带的 {@code WWW-Authenticate}、限流带的 {@code Retry-After}
-     *       全部丢失，语义在本地这一跳被抹平。</li>
-     * </ul>
-     * 注意 Content-Type 不在此列 —— 它由 {@code response.setContentType} 单独设置，
-     * 放进循环会重复添加。
-     */
-    private static final java.util.Set<String> FORWARD_RESPONSE_HEADERS = java.util.Set.of(
+    private static final Set<String> FORWARD_RESPONSE_HEADERS = Set.of(
             "location",
             "set-cookie",
             "www-authenticate",
@@ -52,10 +54,17 @@ public class CloudApiProxyController {
             "content-language"
     );
 
-    private final com.eduplay.settings.SettingsService settingsService;
+    private static final Set<String> BODY_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
 
-    public CloudApiProxyController(com.eduplay.settings.SettingsService settingsService) {
+    private final SettingsService settingsService;
+    private final HttpClient httpClient;
+
+    public CloudApiProxyController(SettingsService settingsService) {
         this.settingsService = settingsService;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
     }
 
     @RequestMapping("/**")
@@ -69,49 +78,60 @@ public class CloudApiProxyController {
                 + path
                 + (query == null || query.isBlank() ? "" : "?" + query);
 
-        byte[] body = request.getInputStream().readAllBytes();
-        URL url = URI.create(target).toURL();
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setRequestMethod(request.getMethod());
-        connection.setConnectTimeout(10000);
-        connection.setReadTimeout(60000);
-        // 只有真的带 body 时才开 doOutput：GET 上一旦调用 getOutputStream()，
-        // JDK 会把请求方法改写成 POST。
-        connection.setDoOutput(body.length > 0);
+        String method = request.getMethod().toUpperCase(Locale.ROOT);
+        boolean mayHaveBody = BODY_METHODS.contains(method)
+                && (request.getContentLengthLong() != 0 || request.getHeader("Transfer-Encoding") != null);
+
+        HttpRequest.BodyPublisher bodyPublisher = mayHaveBody
+                ? HttpRequest.BodyPublishers.ofInputStream(() -> {
+                    try {
+                        return request.getInputStream();
+                    } catch (IOException ex) {
+                        throw new IllegalStateException("读取代理请求体失败", ex);
+                    }
+                })
+                : HttpRequest.BodyPublishers.noBody();
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(target))
+                .timeout(Duration.ofSeconds(60))
+                .method(method, bodyPublisher);
 
         Enumeration<String> headerNames = request.getHeaderNames();
         while (headerNames != null && headerNames.hasMoreElements()) {
             String headerName = headerNames.nextElement();
-            if (FORWARD_HEADERS.contains(headerName)
-                    || "authorization".equals(headerName.toLowerCase(Locale.ROOT))
-                    || "content-type".equals(headerName.toLowerCase(Locale.ROOT))) {
+            if (FORWARD_REQUEST_HEADERS.contains(headerName.toLowerCase(Locale.ROOT))) {
                 Enumeration<String> values = request.getHeaders(headerName);
                 while (values.hasMoreElements()) {
-                    connection.setRequestProperty(headerName, values.nextElement());
+                    builder.header(headerName, values.nextElement());
                 }
             }
         }
 
-        if (body.length > 0) {
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(body);
-            }
+        HttpResponse<InputStream> upstream;
+        try {
+            upstream = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+        } catch (HttpTimeoutException ex) {
+            log.warn("云端接口超时: {} {}", method, target);
+            writeProxyError(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, "CLOUD_TIMEOUT", "云端服务响应超时，请稍后重试");
+            return;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            writeProxyError(response, HttpServletResponse.SC_BAD_GATEWAY, "CLOUD_INTERRUPTED", "云端请求被中断");
+            return;
+        } catch (IOException | IllegalArgumentException ex) {
+            log.warn("云端接口不可达: {} {} -> {}", method, target, ex.getMessage());
+            writeProxyError(response, HttpServletResponse.SC_BAD_GATEWAY, "CLOUD_UNAVAILABLE", "无法连接云端服务，请检查网络或云端地址配置");
+            return;
         }
 
-        int status = connection.getResponseCode();
-        String contentType = connection.getContentType();
-        try (InputStream input = status >= 400
-                ? connection.getErrorStream()
-                : connection.getInputStream()) {
-            response.setStatus(status);
-            if (contentType != null) {
-                response.setContentType(contentType);
-            }
-            // 把语义相关的响应头带回去（见 FORWARD_RESPONSE_HEADERS 的说明）
-            for (Map.Entry<String, List<String>> header : connection.getHeaderFields().entrySet()) {
+        try (InputStream input = upstream.body()) {
+            response.setStatus(upstream.statusCode());
+            upstream.headers().firstValue("content-type").ifPresent(response::setContentType);
+            for (Map.Entry<String, List<String>> header : upstream.headers().map().entrySet()) {
                 String name = header.getKey();
                 if (name == null || header.getValue() == null) {
-                    continue; // 第一项是状态行，key 为 null
+                    continue;
                 }
                 if (!FORWARD_RESPONSE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
                     continue;
@@ -123,8 +143,23 @@ public class CloudApiProxyController {
             if (input != null) {
                 input.transferTo(response.getOutputStream());
             }
+            response.getOutputStream().flush();
         }
+    }
+
+    private static void writeProxyError(
+            HttpServletResponse response,
+            int status,
+            String code,
+            String message
+    ) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        response.setStatus(status);
+        response.setContentType("application/json;charset=UTF-8");
+        String json = "{\"success\":false,\"code\":\"" + code + "\",\"message\":\"" + message + "\",\"data\":null}";
+        response.getOutputStream().write(json.getBytes(StandardCharsets.UTF_8));
         response.getOutputStream().flush();
-        connection.disconnect();
     }
 }

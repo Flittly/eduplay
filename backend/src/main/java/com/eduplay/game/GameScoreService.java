@@ -76,7 +76,9 @@ public class GameScoreService {
         if (score > 0) {
             String idempotencyKey = buildIdempotencyKey(game.getGameCode(), student.getId(), roundId);
             if (!ledgerRepository.existsByIdempotencyKey(idempotencyKey)) {
-                int balanceAfter = student.getTotalPoints() + score;
+                int currentPoints = student.getTotalPoints();
+                int balanceAfter = (int) Math.min(99_999L, (long) currentPoints + score);
+                int actualDelta = balanceAfter - currentPoints;
                 student.setTotalPoints(balanceAfter);
                 studentRepository.saveAndFlush(student);
 
@@ -84,7 +86,7 @@ public class GameScoreService {
                 ledger.setStudentId(student.getId());
                 ledger.setTeacherId(teacher.getId());
                 ledger.setChangeType("GAME_EARN");
-                ledger.setAmount(score);
+                ledger.setAmount(actualDelta);
                 ledger.setBalanceAfter(balanceAfter);
                 ledger.setBizType("GAME_SCORE");
                 ledger.setBizId(roundId);

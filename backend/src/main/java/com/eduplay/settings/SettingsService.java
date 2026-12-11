@@ -4,14 +4,20 @@ import com.eduplay.common.BusinessException;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 平台运行时设置（存于 app_settings 表）。
@@ -63,6 +69,21 @@ public class SettingsService {
         Path newDir;
         try {
             newDir = Path.of(rawDir.trim()).toAbsolutePath().normalize();
+        } catch (InvalidPathException ex) {
+            throw new BusinessException("INVALID_PATH", "目录路径格式不正确：" + rawDir);
+        }
+        if (newDir.equals(oldDir)) {
+            return newDir;
+        }
+        // ⚠ 互相包含必须在创建目录前拒绝，否则会留下空目录：
+        //   - 新目录在旧目录里面 / 旧目录在新目录里面均无法安全迁移。
+        if (newDir.startsWith(oldDir) || oldDir.startsWith(newDir)) {
+            throw new BusinessException(
+                    "INVALID_PATH",
+                    "新目录不能与当前目录互相包含，请选择一个独立的目录"
+            );
+        }
+        try {
             Files.createDirectories(newDir);
             if (!Files.isWritable(newDir)) {
                 throw new IOException("目录不可写");
@@ -70,26 +91,12 @@ public class SettingsService {
         } catch (IOException ex) {
             throw new BusinessException("INVALID_PATH", "无法创建或写入该目录：" + rawDir);
         }
-        if (newDir.equals(oldDir)) {
-            return newDir;
-        }
-        // ⚠ 互相包含必须直接拒绝：
-        //   - 新目录在旧目录**里面**：moveChildren 会枚举到刚刚创建的新目录本身，
-        //     然后试图把它移进它自己（newDir/newDir），必然失败且状态半残；
-        //   - 旧目录在新目录里面：迁移会把父目录往子目录里搬，同样无解。
-        // 这两种输入在设置页里很容易手滑（例如把路径从 D:\games 改成 D:\games\v2）。
-        if (newDir.startsWith(oldDir) || oldDir.startsWith(newDir)) {
-            throw new BusinessException(
-                    "INVALID_PATH",
-                    "新目录不能与当前目录互相包含，请选择一个独立的目录"
-            );
-        }
 
         moveChildren(oldDir, newDir);
         deleteDirIfEmpty(oldDir);
 
         repository.save(new AppSettings(KEY_PLUGIN_INSTALL_DIR, newDir.toString()));
-        cachedInstallDir = newDir;
+        runAfterCommit(() -> cachedInstallDir = newDir);
         return newDir;
     }
 
@@ -107,8 +114,6 @@ public class SettingsService {
             throw new BusinessException("MOVE_FAILED", "读取旧安装目录失败");
         }
 
-        // 先整批检查冲突再动手：原来是边遍历边移动，遇到第 3 个同名目录才失败，
-        // 此时前 2 个已经搬过去了 —— 用户看到的是"迁移失败"，磁盘上却是搬了一半。
         for (Path child : children) {
             Path target = newDir.resolve(child.getFileName());
             if (Files.exists(target)) {
@@ -122,13 +127,71 @@ public class SettingsService {
         for (Path child : children) {
             Path target = newDir.resolve(child.getFileName());
             try {
-                Files.move(child, target, StandardCopyOption.REPLACE_EXISTING);
+                movePathCrossDrive(child, target);
             } catch (IOException ex) {
                 throw new BusinessException(
                         "MOVE_FAILED",
                         "迁移已安装游戏失败：" + child.getFileName()
                 );
             }
+        }
+    }
+
+    /**
+     * 跨盘符安全的目录/文件移动：Windows 下对非空目录跨盘符调用 Files.move 会抛
+     * DirectoryNotEmptyException，回退为“递归复制 + 删除源目录”。
+     */
+    private void movePathCrossDrive(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+            return;
+        } catch (IOException moveEx) {
+            if (!Files.isDirectory(source)) {
+                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.delete(source);
+                return;
+            }
+        }
+        Files.walkFileTree(source, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                Path rel = source.relativize(dir);
+                Files.createDirectories(target.resolve(rel));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Path rel = source.relativize(file);
+                Files.copy(file, target.resolve(rel), StandardCopyOption.REPLACE_EXISTING);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        Files.walkFileTree(source, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Files.deleteIfExists(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                Files.deleteIfExists(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
         }
     }
 
@@ -178,7 +241,8 @@ public class SettingsService {
             throw new BusinessException("INVALID_URL", "云端地址格式不正确：" + rawUrl);
         }
         repository.save(new AppSettings(KEY_CLOUD_BASE_URL, url));
-        cachedCloudBaseUrl = url;
+        String finalUrl = url;
+        runAfterCommit(() -> cachedCloudBaseUrl = finalUrl);
         return url;
     }
 }
