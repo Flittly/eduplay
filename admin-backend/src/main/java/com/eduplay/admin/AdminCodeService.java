@@ -4,6 +4,8 @@ import com.eduplay.auth.AuthContext;
 import com.eduplay.common.BusinessException;
 import com.eduplay.game.ActivationCode;
 import com.eduplay.game.ActivationCodeRepository;
+import com.eduplay.game.GameProductRepository;
+import com.eduplay.game.ToolStoreService;
 import com.eduplay.user.AppUser;
 import com.eduplay.user.AppUserRepository;
 import org.springframework.stereotype.Service;
@@ -12,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class AdminCodeService {
@@ -21,14 +24,20 @@ public class AdminCodeService {
 
     private final ActivationCodeRepository activationCodeRepository;
     private final AppUserRepository userRepository;
+    private final GameProductRepository games;
+    private final ToolStoreService tools;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AdminCodeService(
             ActivationCodeRepository activationCodeRepository,
-            AppUserRepository userRepository
+            AppUserRepository userRepository,
+            GameProductRepository games,
+            ToolStoreService tools
     ) {
         this.activationCodeRepository = activationCodeRepository;
         this.userRepository = userRepository;
+        this.games = games;
+        this.tools = tools;
     }
 
     @Transactional(readOnly = true)
@@ -41,22 +50,33 @@ public class AdminCodeService {
 
     @Transactional
     public List<CodeResponse> generateCodes(
-            String gameCode,
+            String productType,
+            String productCode,
             int count
     ) {
         AuthContext.requireAdmin();
-        if (gameCode == null || gameCode.isBlank()) {
-            throw new BusinessException("INVALID_GAME", "游戏代码不能为空");
+        if (productCode == null || productCode.isBlank()) {
+            throw new BusinessException("INVALID_PRODUCT", "请选择兑换码对应的商品");
         }
         if (count < 1 || count > 500) {
             throw new BusinessException("INVALID_COUNT", "单次生成数量应在1到500之间");
         }
 
+        String codeValue = productCode.trim();
+        boolean exists = switch (productType) {
+            case "GAME" -> games.findByGameCode(codeValue).isPresent();
+            case "TOOL" -> tools.listAdminTools().stream().anyMatch(tool ->
+                    codeValue.equals(tool.toolCode()) && !tool.versions().isEmpty());
+            default -> throw new BusinessException("INVALID_PRODUCT_TYPE", "商品类型必须是游戏或工具");
+        };
+        if (!exists) throw new BusinessException("PRODUCT_NOT_FOUND", "兑换码对应商品不存在");
+
         List<CodeResponse> created = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             ActivationCode code = new ActivationCode();
-            code.setGameCode(gameCode.trim());
-            code.setCode(generateCode(gameCode.trim()));
+            code.setProductType(productType);
+            code.setGameCode(codeValue);
+            code.setCode(generateCode(productType, codeValue));
             code.setStatus("UNUSED");
             activationCodeRepository.save(code);
             created.add(toResponse(code));
@@ -64,10 +84,21 @@ public class AdminCodeService {
         return created;
     }
 
-    private String generateCode(String gameCode) {
-        String prefix = gameCode.contains("_")
-                ? gameCode.substring(0, Math.min(gameCode.indexOf('_'), 6)).toUpperCase()
-                : gameCode.substring(0, Math.min(gameCode.length(), 6)).toUpperCase();
+    @Transactional
+    public void revoke(String value) {
+        AuthContext.requireAdmin();
+        var code = activationCodeRepository.lockByCode(value)
+                .orElseThrow(() -> new BusinessException("INVALID_CODE", "兑换码不存在"));
+        if ("USED".equals(code.getStatus())) {
+            throw new BusinessException("CODE_ALREADY_USED", "已兑换的码无法作废");
+        }
+        code.setStatus("REVOKED");
+    }
+
+    private String generateCode(String productType, String productCode) {
+        String base = productCode.split("[_-]", 2)[0];
+        String prefix = "TOOL".equals(productType) ? "T-" : "";
+        prefix += base.substring(0, Math.min(base.length(), 6)).toUpperCase(Locale.ROOT);
         return prefix + "-" + randomPart() + "-" + randomPart();
     }
 
@@ -90,6 +121,8 @@ public class AdminCodeService {
                 code.getId(),
                 code.getCode(),
                 code.getGameCode(),
+                code.getProductType(),
+                code.getGameCode(),
                 code.getStatus(),
                 usedBy,
                 code.getUsedAt() == null ? null : code.getUsedAt().toString(),
@@ -101,6 +134,8 @@ public class AdminCodeService {
             Long id,
             String code,
             String gameCode,
+            String productType,
+            String productCode,
             String status,
             String usedBy,
             String usedAt,

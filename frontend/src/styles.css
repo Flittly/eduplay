@@ -1826,6 +1826,41 @@ a:focus-visible {
   color: var(--ink-weak);
 }
 
+.plugin-import {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.plugin-import.is-dragging {
+  border-color: var(--blue);
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--blue);
+}
+
+.plugin-import-instructions {
+  display: flex;
+  flex: 1 1 230px;
+  align-items: center;
+  gap: 14px;
+}
+
+.plugin-import-feedback {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.plugin-import-feedback:empty {
+  display: none;
+}
+
+.plugin-import-feedback a {
+  text-decoration: underline;
+}
+
+.store-categories {
+  margin-bottom: 18px;
+}
+
 .tag-filter-wrap {
   margin-bottom: 18px;
 }
@@ -2134,11 +2169,17 @@ a:focus-visible {
   line-height: 1.7;
 }
 
-.tool-more-tip {
-  margin-top: 22px;
-  color: var(--ink-weak);
-  font-size: 13px;
-  text-align: center;
+.tool-plugin-link {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.tool-plugin-frame {
+  display: block;
+  width: 100%;
+  height: max(520px, calc(100vh - 150px));
+  border: 2px solid var(--ink);
+  background: var(--paper);
 }
 
 /* ===== 点名 ===== */

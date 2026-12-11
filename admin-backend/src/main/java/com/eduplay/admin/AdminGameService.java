@@ -91,6 +91,9 @@ public class AdminGameService {
         FieldLimits.check("简介", request.description(), FieldLimits.DESCRIPTION);
         product.setDescription(request.description());
         product.setPriceCents(request.priceCents() == null ? 0 : request.priceCents());
+        if (request.accessMode() != null) {
+            product.setAccessMode(validateAccessMode(request.accessMode()));
+        }
         product.setStatus("DRAFT");
         product.setVersion("0.0.0");
         product.setEntry(gameCode);
@@ -113,6 +116,23 @@ public class AdminGameService {
         product.setStatus(normalized);
         gameProductRepository.save(product);
         return toResponse(product);
+    }
+
+    @Transactional
+    public GameResponse updateAccessMode(Long gameId, String accessMode) {
+        AuthContext.requireAdmin();
+        GameProduct product = gameProductRepository.findById(gameId)
+                .orElseThrow(() -> new NotFoundException("游戏不存在"));
+        product.setAccessMode(validateAccessMode(accessMode));
+        return toResponse(product);
+    }
+
+    private String validateAccessMode(String accessMode) {
+        String normalized = accessMode == null ? "" : accessMode.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("FREE", "CODE").contains(normalized)) {
+            throw new BusinessException("INVALID_ACCESS_MODE", "获取方式只能是免费下载或兑换后下载");
+        }
+        return normalized;
     }
 
     @Transactional
@@ -380,6 +400,7 @@ public class AdminGameService {
                 product.getName(),
                 product.getDescription(),
                 product.getPriceCents(),
+                product.getAccessMode(),
                 product.getStatus(),
                 product.getVersion(),
                 entitlementRepository.countByGameId(product.getId()),
@@ -409,7 +430,8 @@ public class AdminGameService {
             String gameCode,
             String name,
             String description,
-            Integer priceCents
+            Integer priceCents,
+            String accessMode
     ) {
     }
 
@@ -419,6 +441,7 @@ public class AdminGameService {
             String name,
             String description,
             Integer priceCents,
+            String accessMode,
             String status,
             String version,
             long entitlementCount,

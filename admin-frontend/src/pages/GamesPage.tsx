@@ -7,10 +7,12 @@ import {
   adminGames,
   adminSetGameTags,
   adminTags,
+  adminUpdateGameAccessMode,
   adminUpdateGameStatus,
   adminUploadGamePackage
 } from "../api";
-import type { AdminGame, AdminTag } from "../types";
+import AccessModeSelect, { accessModeLabels } from "../components/AccessModeSelect";
+import type { AdminGame, AdminTag, StoreAccessMode } from "../types";
 
 interface GamesPageProps {
   token: string;
@@ -32,6 +34,11 @@ export default function GamesPage({ token }: GamesPageProps) {
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newPrice, setNewPrice] = useState(990);
+  const [newAccessMode, setNewAccessMode] = useState<StoreAccessMode>("CODE");
+  const [accessTarget, setAccessTarget] = useState<AdminGame | null>(null);
+  const [accessMode, setAccessMode] = useState<StoreAccessMode>("CODE");
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [accessError, setAccessError] = useState("");
 
   async function load() {
     setLoading(true);
@@ -55,13 +62,15 @@ export default function GamesPage({ token }: GamesPageProps) {
         gameCode: newCode,
         name: newName,
         description: newDescription,
-        priceCents: newPrice
+        priceCents: newPrice,
+        accessMode: newAccessMode
       });
       setShowCreate(false);
       setNewCode("");
       setNewName("");
       setNewDescription("");
       setNewPrice(990);
+      setNewAccessMode("CODE");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建游戏失败");
@@ -79,6 +88,28 @@ export default function GamesPage({ token }: GamesPageProps) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新状态失败");
+    }
+  }
+
+  function openAccessSettings(game: AdminGame) {
+    setAccessError("");
+    setAccessMode(game.accessMode ?? "CODE");
+    setAccessTarget(game);
+  }
+
+  async function saveAccessMode() {
+    if (!accessTarget || accessSaving) return;
+
+    setAccessSaving(true);
+    setAccessError("");
+    try {
+      const updated = await adminUpdateGameAccessMode(token, accessTarget.id, accessMode);
+      setGames((current) => current.map((game) => game.id === updated.id ? updated : game));
+      setAccessTarget(null);
+    } catch (err) {
+      setAccessError(err instanceof Error ? err.message : "保存获取方式失败");
+    } finally {
+      setAccessSaving(false);
     }
   }
 
@@ -179,6 +210,7 @@ export default function GamesPage({ token }: GamesPageProps) {
                   <th>代码</th>
                   <th>版本</th>
                   <th>状态</th>
+                  <th>获取方式</th>
                   <th>已拥有</th>
                   <th>已安装</th>
                   <th>版本数</th>
@@ -192,6 +224,7 @@ export default function GamesPage({ token }: GamesPageProps) {
                     <td>{game.gameCode}</td>
                     <td>{game.version}</td>
                     <td>{game.status === "ACTIVE" ? "已上架" : "草稿"}</td>
+                    <td>{accessModeLabels[game.accessMode ?? "CODE"]}</td>
                     <td>{game.entitlementCount}</td>
                     <td>{game.installCount}</td>
                     <td>{game.packageVersionCount}</td>
@@ -202,6 +235,9 @@ export default function GamesPage({ token }: GamesPageProps) {
                           onClick={() => toggleStatus(game)}
                         >
                           {game.status === "ACTIVE" ? "下架" : "上架"}
+                        </button>
+                        <button className="neu-button small" onClick={() => openAccessSettings(game)}>
+                          获取设置
                         </button>
                         <button
                           className="neu-button small"
@@ -232,6 +268,21 @@ export default function GamesPage({ token }: GamesPageProps) {
             </table>
           </div>
         </section>
+      )}
+
+      {accessTarget && (
+        <div className="modal-mask">
+          <form className="modal-card" role="dialog" aria-modal="true" aria-labelledby="game-access-title" onSubmit={(event) => {
+            event.preventDefault();
+            void saveAccessMode();
+          }}>
+            <h2 id="game-access-title">获取设置 · {accessTarget.name}</h2>
+            <AccessModeSelect value={accessMode} onChange={setAccessMode} />
+            {accessError && <p className="login-error" role="alert">{accessError}</p>}
+            <button type="submit" className="neu-button accent" disabled={accessSaving || accessMode === (accessTarget.accessMode ?? "CODE")}>保存</button>
+            <button type="button" className="neu-button" disabled={accessSaving} onClick={() => setAccessTarget(null)}>取消</button>
+          </form>
+        </div>
       )}
 
       {showCreate && (
@@ -269,6 +320,7 @@ export default function GamesPage({ token }: GamesPageProps) {
                 onChange={(event) => setNewPrice(Number(event.target.value))}
               />
             </label>
+            <AccessModeSelect value={newAccessMode} onChange={setNewAccessMode} />
             <button className="neu-button accent" onClick={createGame}>
               创建
             </button>

@@ -2,10 +2,13 @@ import type {
   ActivationCode,
   AdminStats,
   AdminGame,
+  AdminTool,
   AdminTag,
   AdminUser,
   AuthResult,
-  Teacher
+  Teacher,
+  ProductType,
+  StoreAccessMode
 } from "./types";
 
 const BASE_URL = "/api/v1/admin";
@@ -97,20 +100,26 @@ export function adminCodes(token: string): Promise<ActivationCode[]> {
 
 export function adminGenerateCodes(
   token: string,
-  gameCode: string,
+  productType: ProductType,
+  productCode: string,
   count: number
 ): Promise<ActivationCode[]> {
   return request<ActivationCode[]>("/codes/generate", {
     method: "POST",
     headers: auth(token),
-    body: JSON.stringify({ gameCode, count })
+    body: JSON.stringify({ productType, productCode, count })
   });
+}
+
+export function adminRevokeCode(token: string, code: string): Promise<void> {
+  return request(`/codes/${encodeURIComponent(code)}/revoke`, { method: "POST", headers: auth(token) });
 }
 
 export async function adminDownloadCodes(token: string) {
   const response = await fetch(`${BASE_URL}/codes/export`, {
     headers: auth(token)
   });
+  if (!response.ok) throw new Error("导出兑换码失败");
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -124,6 +133,26 @@ export function adminGames(token: string): Promise<AdminGame[]> {
   return request<AdminGame[]>("/games", { headers: auth(token) });
 }
 
+export function adminTools(token: string): Promise<AdminTool[]> {
+  return request("/tools", { headers: auth(token) });
+}
+
+export function adminUploadTool(token: string, file: File): Promise<{ toolCode: string; name: string; version: string }> {
+  const body = new FormData();
+  body.append("file", file);
+  return request("/tools/packages", { method: "POST", headers: auth(token), body });
+}
+
+export function adminPublishTool(token: string, code: string, version: string, accessMode: StoreAccessMode): Promise<void> {
+  return request(`/tools/${encodeURIComponent(code)}/listing`, {
+    method: "PUT", headers: auth(token), body: JSON.stringify({ version, accessMode })
+  });
+}
+
+export function adminUnpublishTool(token: string, code: string): Promise<void> {
+  return request(`/tools/${encodeURIComponent(code)}/listing`, { method: "DELETE", headers: auth(token) });
+}
+
 export function adminCreateGame(
   token: string,
   payload: {
@@ -131,6 +160,7 @@ export function adminCreateGame(
     name: string;
     description?: string;
     priceCents?: number;
+    accessMode?: StoreAccessMode;
   }
 ): Promise<AdminGame> {
   return request<AdminGame>("/games", {
@@ -149,6 +179,18 @@ export function adminUpdateGameStatus(
     method: "PATCH",
     headers: auth(token),
     body: JSON.stringify({ status })
+  });
+}
+
+export function adminUpdateGameAccessMode(
+  token: string,
+  gameId: number,
+  accessMode: StoreAccessMode
+): Promise<AdminGame> {
+  return request<AdminGame>(`/games/${gameId}/access-mode`, {
+    method: "PATCH",
+    headers: auth(token),
+    body: JSON.stringify({ accessMode })
   });
 }
 

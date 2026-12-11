@@ -70,12 +70,13 @@ public class CloudGameStoreService {
     @Transactional
     public RedeemResult redeemCode(String rawCode) {
         AppUser teacher = requireTeacher();
-        String codeValue = rawCode == null ? "" : rawCode.trim().toUpperCase();
-        ActivationCode code = activationCodeRepository.findByCode(codeValue)
+        String codeValue = rawCode == null ? "" : rawCode.trim().toUpperCase(Locale.ROOT);
+        ActivationCode code = activationCodeRepository.lockByCode(codeValue)
+                .filter(item -> "GAME".equals(item.getProductType()))
                 .orElseThrow(() -> new BusinessException("INVALID_CODE", "激活码不存在"));
 
-        if ("USED".equals(code.getStatus())) {
-            throw new BusinessException("CODE_ALREADY_USED", "激活码已被使用");
+        if (!"UNUSED".equals(code.getStatus())) {
+            throw new BusinessException("CODE_ALREADY_USED", "激活码已使用或已作废");
         }
 
         GameProduct game = gameProductRepository.findByGameCode(code.getGameCode())
@@ -111,14 +112,16 @@ public class CloudGameStoreService {
     public byte[] downloadPackage(String gameCode) {
         AppUser teacher = requireTeacher();
         GameProduct game = getGame(gameCode);
-        UserEntitlement entitlement = entitlementRepository
-                .findByUserIdAndGameId(teacher.getId(), game.getId())
-                .orElseThrow(() -> new BusinessException(
-                        "ENTITLEMENT_REQUIRED",
-                        "请先兑换该游戏再下载"
-                ));
-        if (!"ACTIVE".equals(entitlement.getStatus())) {
-            throw new BusinessException("ENTITLEMENT_REQUIRED", "该游戏权益已失效");
+        if (!("FREE".equals(game.getAccessMode()) && "ACTIVE".equals(game.getStatus()))) {
+            UserEntitlement entitlement = entitlementRepository
+                    .findByUserIdAndGameId(teacher.getId(), game.getId())
+                    .orElseThrow(() -> new BusinessException(
+                            "ENTITLEMENT_REQUIRED",
+                            "请先兑换该游戏再下载"
+                    ));
+            if (!"ACTIVE".equals(entitlement.getStatus())) {
+                throw new BusinessException("ENTITLEMENT_REQUIRED", "该游戏权益已失效");
+            }
         }
         GamePackage gamePackage = packageRepository
                 .findLatestByGameId(game.getId())
@@ -269,6 +272,7 @@ public class CloudGameStoreService {
                 game.getDescription(),
                 game.getCoverUrl(),
                 game.getPriceCents(),
+                game.getAccessMode(),
                 latestVersion,
                 owned,
                 owned ? entitlement.getSource() : null,
@@ -306,6 +310,7 @@ public class CloudGameStoreService {
             String description,
             String coverUrl,
             Integer priceCents,
+            String accessMode,
             String version,
             boolean owned,
             String entitlementSource,

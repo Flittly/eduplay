@@ -9,15 +9,19 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -143,6 +147,14 @@ public class PluginPackageService {
             );
         }
         Path targetRoot = installedRoot(userId, game.getGameCode(), gamePackage.getVersion());
+        installArchive(packageFile, targetRoot, stagingRoot -> {
+            if (!Files.isRegularFile(stagingRoot.resolve("manifest.json"))) {
+                throw new BusinessException("INVALID_PACKAGE", "插件包缺少 manifest.json");
+            }
+        });
+    }
+
+    void installArchive(Path packageFile, Path targetRoot, Consumer<Path> validate) {
         Path parent = targetRoot.getParent();
         Path stagingRoot = parent.resolve(
                 targetRoot.getFileName() + ".installing-" + UUID.randomUUID()
@@ -155,10 +167,7 @@ public class PluginPackageService {
             Files.createDirectories(stagingRoot);
             extract(packageFile, stagingRoot);
 
-            Path manifest = stagingRoot.resolve("manifest.json");
-            if (!Files.isRegularFile(manifest)) {
-                throw new BusinessException("INVALID_PACKAGE", "插件包缺少 manifest.json");
-            }
+            validate.accept(stagingRoot);
 
             boolean hadPrevious = Files.exists(targetRoot);
             if (hadPrevious) {
@@ -183,7 +192,7 @@ public class PluginPackageService {
         } catch (BusinessException ex) {
             deleteQuietly(stagingRoot);
             throw ex;
-        } catch (IOException ex) {
+        } catch (IOException | InvalidPathException ex) {
             deleteQuietly(stagingRoot);
             throw new BusinessException("PACKAGE_INSTALL_FAILED", "插件解压失败");
         }
@@ -195,6 +204,7 @@ public class PluginPackageService {
     private void extract(Path packageFile, Path root) throws IOException {
         long totalBytes = 0;
         int entryCount = 0;
+        byte[] buffer = new byte[8192];
         try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(packageFile))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
@@ -205,21 +215,26 @@ public class PluginPackageService {
                             "插件包文件数量异常（超过 " + MAX_ENTRIES + " 个）"
                     );
                 }
-                Path target = root.resolve(entry.getName()).normalize();
-                if (!target.startsWith(root)) {
+                String name = entry.getName();
+                Path target = root.resolve(name).normalize();
+                if (!target.startsWith(root) || target.equals(root) || name.contains(":")
+                        || name.contains("\\")) {
                     throw new BusinessException("INVALID_PACKAGE", "插件包包含非法路径");
                 }
                 if (entry.isDirectory()) {
                     Files.createDirectories(target);
                 } else {
                     Files.createDirectories(target.getParent());
-                    totalBytes += Files.copy(zip, target, StandardCopyOption.REPLACE_EXISTING);
-                    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
-                        throw new BusinessException(
-                                "INVALID_PACKAGE",
-                                "插件包解压后体积异常（超过 "
-                                        + (MAX_UNCOMPRESSED_BYTES / 1024 / 1024) + " MB）"
-                        );
+                }
+                try (var output = entry.isDirectory() ? OutputStream.nullOutputStream()
+                        : Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                    int count;
+                    while ((count = zip.read(buffer)) != -1) {
+                        totalBytes += count;
+                        if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+                            throw new BusinessException("INVALID_PACKAGE", "插件包解压后超过 512 MB");
+                        }
+                        output.write(buffer, 0, count);
                     }
                 }
                 zip.closeEntry();
@@ -301,7 +316,7 @@ public class PluginPackageService {
         }
     }
 
-    private void deleteQuietly(Path root) {
+    void deleteQuietly(Path root) {
         try {
             deleteRecursively(root);
         } catch (IOException | BusinessException ex) {

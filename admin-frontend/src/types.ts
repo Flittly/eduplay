@@ -35,11 +35,24 @@ export interface Teacher {
 export interface ActivationCode {
   id: number;
   code: string;
-  gameCode: string;
+  productCode: string;
+  productType: ProductType;
   status: string;
   usedBy: string | null;
   usedAt: string | null;
   createdAt: string | null;
+}
+
+export type ProductType = "GAME" | "TOOL";
+export type StoreAccessMode = "FREE" | "CODE";
+
+export interface AdminTool {
+  toolCode: string;
+  name: string;
+  versions: string[];
+  publishedVersion: string | null;
+  accessMode: StoreAccessMode;
+  active: boolean;
 }
 
 export interface AdminGame {
@@ -48,6 +61,7 @@ export interface AdminGame {
   name: string;
   description: string | null;
   priceCents: number;
+  accessMode: StoreAccessMode;
   status: string;
   version: string;
   entitlementCount: number;

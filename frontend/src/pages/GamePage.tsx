@@ -137,7 +137,7 @@ export default function GamePage({ token }: GamePageProps) {
         const installedGames = await listInstalledGames(token);
         const game = installedGames.find((item) => item.gameCode === gameCode);
         if (!game) {
-          throw new Error("该游戏尚未安装，请先到游戏商城安装");
+          throw new Error("该游戏尚未安装，请先到商城安装");
         }
 
         const gameManifest = await getInstalledManifest(token, gameCode);

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  importGamePackageZip,
   listInstalledGames,
   uninstallGame
 } from "../api";
 import InfoDialog from "../components/InfoDialog";
+import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
 import type { InstalledGame } from "../types";
 
@@ -21,10 +21,8 @@ export default function DashboardPage({ token }: DashboardPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [importBusy, setImportBusy] = useState(false);
   const [uninstallCode, setUninstallCode] = useState<string | null>(null);
   const [infoGame, setInfoGame] = useState<InstalledGame | null>(null);
-  const importFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,32 +49,6 @@ export default function DashboardPage({ token }: DashboardPageProps) {
       cancelled = true;
     };
   }, [token]);
-
-  async function handleManualImport(file: File | undefined) {
-    if (!file) {
-      return;
-    }
-    if (!file.name.toLowerCase().endsWith(".zip")) {
-      setError("请选择 .zip 格式的游戏插件包");
-      return;
-    }
-    setImportBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const imported = await importGamePackageZip(token, file);
-      setNotice(`已导入并安装：${imported.name}（${imported.version}）`);
-      const gameList = await listInstalledGames(token);
-      setGames(gameList);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "导入游戏失败");
-    } finally {
-      setImportBusy(false);
-      if (importFileRef.current) {
-        importFileRef.current.value = "";
-      }
-    }
-  }
 
   async function handleUninstall(game: InstalledGame) {
     if (!window.confirm(`确定卸载“${game.name}”吗？卸载后本机将不再保留该游戏。`)) {
@@ -128,30 +100,14 @@ export default function DashboardPage({ token }: DashboardPageProps) {
       {error && <div className="error">{error}</div>}
       {notice && <div className="success">{notice}</div>}
 
-      <section className="manual-import-card">
-        <div>
-          <h2>手动导入游戏包</h2>
-          <p>
-            适用于无网电脑：把游戏 zip 拷到本机后直接导入，不需要登录云端商城。
-          </p>
-        </div>
-        <input
-          ref={importFileRef}
-          type="file"
-          accept=".zip"
-          hidden
-          onChange={(event) =>
-            void handleManualImport(event.target.files?.[0])
-          }
-        />
-        <button
-          className="primary"
-          disabled={importBusy}
-          onClick={() => importFileRef.current?.click()}
-        >
-          {importBusy ? "导入中..." : "选择 zip 导入"}
-        </button>
-      </section>
+      <PluginImport token={token} onInstalled={async (plugin) => {
+        setError("");
+        setNotice("");
+        if (plugin.pluginType === "game") {
+          setSelectedTag("");
+          setGames(await listInstalledGames(token));
+        }
+      }} />
 
       {tagNames.length > 0 && (
         <div className="tag-filter-wrap">
@@ -189,7 +145,7 @@ export default function DashboardPage({ token }: DashboardPageProps) {
             <div className="empty-state">
               <p>你还没有安装任何游戏。</p>
               <Link className="primary button-link" to="/store">
-                前往游戏商城
+                {t("pages.store.open")}
               </Link>
             </div>
           ) : (

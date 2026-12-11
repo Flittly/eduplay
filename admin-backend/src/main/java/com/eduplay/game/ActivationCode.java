@@ -27,6 +27,9 @@ public class ActivationCode {
     @Column(name = "game_code", nullable = false, length = 64)
     private String gameCode;
 
+    @Column(name = "product_type", nullable = false, length = 16)
+    private String productType = "GAME";
+
     @Column(nullable = false, unique = true, length = 64)
     private String code;
 

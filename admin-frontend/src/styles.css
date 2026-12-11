@@ -413,7 +413,9 @@ button {
 }
 
 .toolbar input,
-.modal-card input {
+.toolbar select,
+.modal-card input,
+.modal-card select {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -424,7 +426,9 @@ button {
 }
 
 .toolbar input:focus,
-.modal-card input:focus {
+.toolbar select:focus,
+.modal-card input:focus,
+.modal-card select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgb(99 102 241 / 15%);
 }

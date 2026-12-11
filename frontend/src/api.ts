@@ -5,6 +5,7 @@ import type {
   ClassSummary,
   GameManifest,
   GameScoreResult,
+  ImportedPlugin,
   InstalledGame,
   RedeemResult,
   Student,
@@ -12,6 +13,8 @@ import type {
   StudentPointsResponse,
   StudentImportResult,
   StoreGame,
+  StoreTool,
+  ToolPlugin,
   User,
   PlatformSettings
 } from "./types";
@@ -473,17 +476,58 @@ export function installDownloadedPackage(
   );
 }
 
-export function importGamePackageZip(
-  token: string,
-  file: File
-): Promise<StoreGame> {
+export function importPluginZip(token: string, file: File): Promise<ImportedPlugin> {
   const form = new FormData();
   form.append("file", file);
-  return request<StoreGame>("/store/games/import-package", {
+  return request<ImportedPlugin>("/store/plugins/import", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`
     },
+    body: form
+  });
+}
+
+export function listInstalledTools(token: string): Promise<ToolPlugin[]> {
+  return request<ToolPlugin[]>("/me/tools", { headers: { Authorization: `Bearer ${token}` } });
+}
+
+export function uninstallTool(token: string, code: string): Promise<void> {
+  return request<void>(`/me/tools/${encodeURIComponent(code)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+}
+
+export function launchTool(token: string, code: string): Promise<{ tool: ToolPlugin; url: string }> {
+  return request(`/me/tools/${encodeURIComponent(code)}/launch`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+}
+
+export function cloudListStoreTools(token: string): Promise<StoreTool[]> {
+  return request<StoreTool[]>("/store/tools", {
+    headers: { Authorization: `Bearer ${token}` }
+  }, CLOUD_BASE_URL);
+}
+
+export function cloudRedeemTool(token: string, toolCode: string, code: string): Promise<void> {
+  return request(`/store/tools/${encodeURIComponent(toolCode)}/redeem`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ code })
+  }, CLOUD_BASE_URL);
+}
+
+export async function installStoreTool(token: string, cloudToken: string, tool: ToolPlugin): Promise<ToolPlugin> {
+  const path = `/store/tools/${encodeURIComponent(tool.toolCode)}/${encodeURIComponent(tool.version)}`;
+  const zip = await downloadCloudZip(cloudToken, `${path}/package`);
+  const form = new FormData();
+  form.append("file", zip, `${tool.toolCode}-${tool.version}.zip`);
+  return request<ToolPlugin>(`${path}/package-install`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
     body: form
   });
 }
@@ -640,8 +684,12 @@ export async function cloudDownloadPackage(
   token: string,
   gameCode: string
 ): Promise<Blob> {
+  return downloadCloudZip(token, `/store/games/${encodeURIComponent(gameCode)}/package`);
+}
+
+async function downloadCloudZip(token: string, path: string): Promise<Blob> {
   const response = await fetch(
-    `${CLOUD_BASE_URL}/store/games/${encodeURIComponent(gameCode)}/package`,
+    `${CLOUD_BASE_URL}${path}`,
     {
       headers: {
         Authorization: `Bearer ${token}`

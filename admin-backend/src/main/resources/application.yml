@@ -27,6 +27,7 @@ server:
 eduplay:
   plugins:
     package-dir: ${EDUPLAY_PLUGIN_PACKAGE_DIR:./plugins/packages}
+    tool-package-dir: ${EDUPLAY_TOOL_PACKAGE_DIR:./plugins/tools}
     install-dir: ${EDUPLAY_PLUGIN_INSTALL_DIR:./plugins/installed}
 
 logging:

@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
+import { Package } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   cloudDownloadPackage,
   cloudListStoreGames,
+  cloudListStoreTools,
   cloudLoginLocal,
   cloudRedeemCode,
+  cloudRedeemTool,
   cloudRegisterLocal,
   installDownloadedPackage,
+  installStoreTool,
   listInstalledGames,
+  listInstalledTools,
   uninstallGame
 } from "../api";
 import InfoDialog from "../components/InfoDialog";
@@ -17,7 +23,7 @@ import {
   loadSavedCredentials,
   saveCredentials
 } from "../rememberCredentials";
-import type { InstalledGame, StoreGame, User } from "../types";
+import type { InstalledGame, StoreGame, StoreTool, ToolPlugin, User } from "../types";
 
 interface StorePageProps {
   token: string;
@@ -63,6 +69,8 @@ function isNewerVersion(candidate: string, current: string): boolean {
 
 export default function StorePage({ token }: StorePageProps) {
   const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const isToolStore = params.get("category") === "tools";
   const [games, setGames] = useState<StoreGame[]>([]);
   const [selectedTag, setSelectedTag] = useState("");
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
@@ -141,6 +149,7 @@ export default function StorePage({ token }: StorePageProps) {
   }
 
   useEffect(() => {
+    if (isToolStore) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -163,7 +172,7 @@ export default function StorePage({ token }: StorePageProps) {
     return () => {
       cancelled = true;
     };
-  }, [token, cloudToken]);
+  }, [token, cloudToken, isToolStore]);
 
   async function handleCloudSubmit() {
     setCloudError("");
@@ -286,6 +295,17 @@ export default function StorePage({ token }: StorePageProps) {
     }
   }
 
+  const categories = (
+    <div className="login-tabs store-categories" role="group" aria-label={t("pages.store.categories")}>
+      <button type="button" className={isToolStore ? "" : "active"} aria-pressed={!isToolStore} onClick={() => setParams({})}>
+        {t("pages.store.games")}
+      </button>
+      <button type="button" className={isToolStore ? "active" : ""} aria-pressed={isToolStore} onClick={() => setParams({ category: "tools" })}>
+        {t("pages.store.tools")}
+      </button>
+    </div>
+  );
+
   if (!cloudToken || !cloudUser) {
     return (
       <div className="page-content">
@@ -297,11 +317,11 @@ export default function StorePage({ token }: StorePageProps) {
           </div>
         </header>
 
-        {error && <div className="error">{error}</div>}
+        {categories}
 
         <section className="cloud-login-card">
           <h2>登录云端账号</h2>
-          <p>兑换与下载游戏前，请先登录你的云端教师账号。</p>
+          <p>登录云端教师账号后，即可下载游戏和工具。</p>
 
           <div className="login-tabs">
             <button
@@ -376,10 +396,6 @@ export default function StorePage({ token }: StorePageProps) {
     );
   }
 
-  if (loading) {
-    return <div className="page-content">正在加载游戏商城...</div>;
-  }
-
   const tagNames = Array.from(
     new Set(
       games.flatMap((game) => game.tags?.map((tag) => tag.name) ?? [])
@@ -403,15 +419,21 @@ export default function StorePage({ token }: StorePageProps) {
           </p>
         </div>
         <div className="store-actions">
-          <span className="points-card">
+          {!isToolStore && <span className="points-card">
             已安装 {installedGames.length}
-          </span>
+          </span>}
           <button className="secondary" onClick={handleCloudLogout}>
             退出云端
           </button>
         </div>
       </header>
 
+      {categories}
+      {isToolStore ? (
+        <ToolStore token={token} cloudToken={cloudToken} onAuthError={handleCloudAuthError} />
+      ) : loading ? (
+        <p role="status">{t("pages.store.loading")}</p>
+      ) : <>
       {error && <div className="error">{error}</div>}
 
       {tagNames.length > 0 && (
@@ -447,6 +469,7 @@ export default function StorePage({ token }: StorePageProps) {
       <div className="game-grid">
         {filteredGames.map((game) => {
           const busy = busyGameCode === game.gameCode;
+          const free = game.accessMode === "FREE";
           return (
             <article key={game.gameCode} className="store-card">
               {game.coverUrl ? (
@@ -488,12 +511,12 @@ export default function StorePage({ token }: StorePageProps) {
               <div className="store-meta">
                 <span>版本：{game.version}</span>
                 <span>
-                  {game.owned ? "已拥有" : "未拥有"} ·{" "}
+                  {free ? "免费下载" : game.owned ? "已拥有" : "需兑换码"} ·{" "}
                   {game.installed ? "本机已安装" : "本机未安装"}
                 </span>
               </div>
 
-              {!game.owned ? (
+              {!free && !game.owned ? (
                 <>
                   <button
                     className="primary full-button"
@@ -534,7 +557,7 @@ export default function StorePage({ token }: StorePageProps) {
                   disabled={busy}
                   onClick={() => handleInstall(game)}
                 >
-                  {busy ? "下载安装中..." : "下载并安装"}
+                  {busy ? "下载安装中..." : free ? "免费下载安装" : "下载并安装"}
                 </button>
               )}
             </article>
@@ -570,6 +593,124 @@ export default function StorePage({ token }: StorePageProps) {
           </div>
         </div>
       )}
+      </>}
     </div>
+  );
+}
+
+function ToolStore({ token, cloudToken, onAuthError }: {
+  token: string;
+  cloudToken: string;
+  onAuthError: (err: unknown) => boolean;
+}) {
+  const { t } = useTranslation();
+  const [catalog, setCatalog] = useState<StoreTool[]>([]);
+  const [installed, setInstalled] = useState<ToolPlugin[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [redeemTool, setRedeemTool] = useState<StoreTool | null>(null);
+  const [redeemCode, setRedeemCode] = useState("");
+  const [redeemError, setRedeemError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    Promise.all([cloudListStoreTools(cloudToken), listInstalledTools(token)])
+      .then(([products, local]) => {
+        if (!active) return;
+        setCatalog(products);
+        setInstalled(local);
+      }).catch((err: Error) => {
+        if (active && !onAuthError(err)) setError(err.message);
+      }).finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [token, cloudToken]);
+
+  async function install(tool: ToolPlugin) {
+    setError("");
+    setBusy(tool.toolCode);
+    try {
+      const result = await installStoreTool(token, cloudToken, tool);
+      setInstalled((items) => [...items.filter((item) => item.toolCode !== result.toolCode), result]);
+    } catch (err) {
+      if (!onAuthError(err)) setError(err instanceof Error ? err.message : t("plugins.loadFailed"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function redeem() {
+    if (!redeemTool || !redeemCode.trim() || busy) return;
+    setBusy(redeemTool.toolCode);
+    setRedeemError("");
+    try {
+      await cloudRedeemTool(cloudToken, redeemTool.toolCode, redeemCode);
+      setCatalog((items) => items.map((item) => item.toolCode === redeemTool.toolCode ? { ...item, owned: true } : item));
+      setRedeemTool(null);
+    } catch (err) {
+      if (!onAuthError(err)) setRedeemError(err instanceof Error ? err.message : t("plugins.loadFailed"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (loading) return <p role="status">{t("pages.store.loading")}</p>;
+
+  return (
+    <>
+      {error && <div className="error" role="alert">{error}</div>}
+      {!error && catalog.length === 0 && <div className="empty-state">{t("pages.store.noTools")}</div>}
+      <div className="game-grid">
+        {catalog.map((tool) => {
+          const local = installed.find((item) => item.toolCode === tool.toolCode);
+          const update = local && isNewerVersion(tool.version, local.version);
+          const requiresCode = tool.accessMode === "CODE" && !tool.owned;
+          return (
+            <article className="store-card" key={tool.toolCode}>
+              <div className="game-card-icon"><Package size={28} /></div>
+              <h3>{tool.name}</h3>
+              <p>{tool.description}</p>
+              <div className="store-meta">
+                <span>v{tool.version}</span>
+                <span>{t(requiresCode ? "plugins.codeRequired" : tool.accessMode === "CODE" ? "plugins.owned" : "plugins.free")}</span>
+                {local && <span>{t("plugins.installed")} v{local.version}</span>}
+              </div>
+              {local && (!update || requiresCode) && (
+                <Link className="primary button-link full-button" to={`/tools/plugin/${tool.toolCode}`}>{t("plugins.open")}</Link>
+              )}
+              {requiresCode ? (
+                <button className="primary full-button" disabled={busy !== null} onClick={() => {
+                  setRedeemError("");
+                  setRedeemCode("");
+                  setRedeemTool(tool);
+                }}>{t("plugins.redeem")}</button>
+              ) : (!local || update) && (
+                <button className="primary full-button" disabled={busy !== null} onClick={() => void install(tool)}>
+                  {t(busy === tool.toolCode ? "plugins.installing" : update ? "plugins.update" : "plugins.install")}
+                </button>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      {redeemTool && <div className="modal-mask">
+        <form className="modal-card" role="dialog" aria-modal="true" aria-labelledby="tool-redeem-title" onSubmit={(event) => {
+          event.preventDefault();
+          void redeem();
+        }}>
+          <h2 id="tool-redeem-title">{t("plugins.redeem")} · {redeemTool.name}</h2>
+          <label>{t("plugins.codeLabel")}
+            <input autoFocus value={redeemCode} maxLength={64} onChange={(event) => setRedeemCode(event.target.value)} />
+          </label>
+          {redeemError && <div className="error" role="alert">{redeemError}</div>}
+          <button type="submit" className="primary" disabled={Boolean(busy) || !redeemCode.trim()}>{t("plugins.redeemConfirm")}</button>
+          <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => setRedeemTool(null)}>{t("plugins.cancel")}</button>
+        </form>
+      </div>}
+    </>
   );
 }

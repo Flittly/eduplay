@@ -13,6 +13,7 @@ import StorePage from "./pages/StorePage";
 import StudentPointsPage from "./pages/StudentPointsPage";
 import StudentRosterPage from "./pages/StudentRosterPage";
 import ToolboxPage from "./pages/ToolboxPage";
+import ToolPluginPage from "./pages/ToolPluginPage";
 import SettingsPage from "./pages/SettingsPage";
 import { LanguageProvider } from "./i18n";
 import { ApiError, getCurrentUser, logout } from "./api";
@@ -138,7 +139,11 @@ export default function App() {
         />
         <Route
           path="/tools"
-          element={<ToolboxPage />}
+          element={<ToolboxPage token={token ?? ""} />}
+        />
+        <Route
+          path="/tools/plugin/:toolCode"
+          element={<ToolPluginPage token={token ?? ""} userId={user?.id ?? 0} />}
         />
         <Route
           path="/tools/roll-call"

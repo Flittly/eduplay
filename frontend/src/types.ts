@@ -26,6 +26,7 @@ export interface StoreGame {
   description: string;
   coverUrl: string | null;
   priceCents: number;
+  accessMode?: "FREE" | "CODE";
   version: string;
   owned: boolean;
   entitlementSource: string | null;
@@ -46,6 +47,27 @@ export interface InstalledGame {
   status: string;
   updateAvailable: boolean;
   tags?: GameTag[];
+}
+
+export interface ToolPlugin {
+  toolCode: string;
+  name: string;
+  description: string;
+  version: string;
+  entry: string;
+  capabilities?: ("classroomRoster" | "localStorage")[];
+}
+
+export interface StoreTool extends ToolPlugin {
+  accessMode: "FREE" | "CODE";
+  owned: boolean;
+}
+
+export interface ImportedPlugin {
+  pluginType: "game" | "tool";
+  code: string;
+  name: string;
+  version: string;
 }
 
 export interface GameTag {

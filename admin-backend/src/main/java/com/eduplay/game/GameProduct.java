@@ -11,10 +11,12 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.Instant;
 
 @Entity
+@DynamicUpdate
 @Table(name = "game_product")
 @Getter
 @Setter
@@ -39,6 +41,9 @@ public class GameProduct {
 
     @Column(name = "price_cents", nullable = false)
     private Integer priceCents;
+
+    @Column(name = "access_mode", nullable = false, length = 16)
+    private String accessMode = "CODE";
 
     @Column(nullable = false, length = 16)
     private String status;

@@ -45,7 +45,8 @@ public class AdminGameController {
                         request.gameCode(),
                         request.name(),
                         request.description(),
-                        request.priceCents()
+                        request.priceCents(),
+                        request.accessMode()
                 );
         return ApiResponse.ok(gameService.createGame(serviceRequest));
     }
@@ -59,6 +60,14 @@ public class AdminGameController {
                 gameId,
                 request.status()
         ));
+    }
+
+    @PatchMapping("/{gameId}/access-mode")
+    public ApiResponse<AdminGameService.GameResponse> updateAccessMode(
+            @PathVariable Long gameId,
+            @Valid @RequestBody AccessModeRequest request
+    ) {
+        return ApiResponse.ok(gameService.updateAccessMode(gameId, request.accessMode()));
     }
 
     @PostMapping(value = "/{gameCode}/packages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -92,8 +101,12 @@ public class AdminGameController {
             @NotBlank(message = "游戏名称不能为空")
             String name,
             String description,
-            Integer priceCents
+            Integer priceCents,
+            @Size(max = 16) String accessMode
     ) {
+    }
+
+    public record AccessModeRequest(@NotBlank @Size(max = 16) String accessMode) {
     }
 
     public record StatusRequest(

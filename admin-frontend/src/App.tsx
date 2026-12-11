@@ -8,6 +8,7 @@ import GamesPage from "./pages/GamesPage";
 import LoginPage from "./pages/LoginPage";
 import TagsPage from "./pages/TagsPage";
 import TeachersPage from "./pages/TeachersPage";
+import ToolsPage from "./pages/ToolsPage";
 import type { AdminUser } from "./types";
 
 const USER_KEY = "eduplay-admin-frontend.user";
@@ -100,6 +101,7 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage token={token ?? ""} />} />
         <Route path="/teachers" element={<TeachersPage token={token ?? ""} />} />
         <Route path="/games" element={<GamesPage token={token ?? ""} />} />
+        <Route path="/tools" element={<ToolsPage token={token ?? ""} />} />
         <Route path="/codes" element={<CodesPage token={token ?? ""} />} />
         <Route path="/tags" element={<TagsPage token={token ?? ""} />} />
       </Route>

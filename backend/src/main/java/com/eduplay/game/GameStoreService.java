@@ -28,7 +28,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
 import org.springframework.context.annotation.Profile;
 
 @Service
@@ -634,45 +633,26 @@ public class GameStoreService {
 
     private PluginManifest readManifest(byte[] bytes)
             throws IOException {
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if ("manifest.json".equals(entry.getName())) {
-                    String content = new String(
-                            zip.readAllBytes(),
-                            StandardCharsets.UTF_8
-                    );
-                    JsonNode root = jsonMapper.readTree(content);
-                    String gameCode = root.path("gameCode").asText();
-                    String version = root.path("version").asText();
-                    String name = root.path("name").asText();
-                    if (version.isBlank() || name.isBlank()) {
-                        throw new BusinessException(
-                                "INVALID_MANIFEST",
-                                "manifest.json 缺少 version 或 name"
-                        );
-                    }
-                    String description = root.path("description").asText(null);
-                    String entryPath = root.path("entry").asText(null);
-                    // 与管理端上传同口径：列宽在数据库那一侧，不拦就变成一条 500
-                    FieldLimits.check("名称", name, FieldLimits.NAME);
-                    FieldLimits.check("版本号", version, FieldLimits.VERSION);
-                    FieldLimits.check("简介", description, FieldLimits.DESCRIPTION);
-                    FieldLimits.check("入口文件", entryPath, FieldLimits.ENTRY);
-                    return new PluginManifest(
-                            gameCode,
-                            version,
-                            name,
-                            description,
-                            entryPath,
-                            root.path("cover").asText(null),
-                            root.path("tags")
-                    );
-                }
-                zip.closeEntry();
-            }
+        JsonNode root = PluginZipManifest.readArchive(jsonMapper, new ByteArrayInputStream(bytes));
+        if (!"game".equals(PluginZipManifest.kind(root))) {
+            throw PluginZipManifest.invalid("此 ZIP 是工具插件包，请在工具箱中导入");
         }
-        throw new BusinessException("INVALID_PACKAGE", "插件包缺少 manifest.json");
+        String gameCode = root.path("gameCode").asText();
+        String version = root.path("version").asText();
+        String name = root.path("name").asText();
+        if (!gameCode.matches("[a-zA-Z0-9_-]+") || !version.matches("[a-zA-Z0-9_-][a-zA-Z0-9._-]*")
+                || name.isBlank()) {
+            throw PluginZipManifest.invalid("游戏清单中的 gameCode、version 或 name 无效");
+        }
+        String description = root.path("description").asText(null);
+        String entryPath = root.path("entry").asText(null);
+        FieldLimits.check("游戏代码", gameCode, FieldLimits.GAME_CODE);
+        FieldLimits.check("名称", name, FieldLimits.NAME);
+        FieldLimits.check("版本号", version, FieldLimits.VERSION);
+        FieldLimits.check("简介", description, FieldLimits.DESCRIPTION);
+        FieldLimits.check("入口文件", entryPath, FieldLimits.ENTRY);
+        return new PluginManifest(gameCode, version, name, description, entryPath,
+                root.path("cover").asText(null), root.path("tags"));
     }
 
     private String sanitize(String value) {
