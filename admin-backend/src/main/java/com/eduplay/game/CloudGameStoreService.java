@@ -85,19 +85,24 @@ public class CloudGameStoreService {
         GameProduct game = gameProductRepository.findByGameCode(code.getGameCode())
                 .orElseThrow(() -> new BusinessException("GAME_NOT_FOUND", "激活码对应游戏不存在"));
 
-        entitlementRepository.findByUserIdAndGameId(teacher.getId(), game.getId())
-                .ifPresent(existing -> {
+        UserEntitlement entitlement = entitlementRepository
+                .findByUserIdAndGameId(teacher.getId(), game.getId())
+                .map(existing -> {
                     if ("ACTIVE".equals(existing.getStatus())) {
                         throw new BusinessException(
                                 "ALREADY_OWNED",
                                 "你已经拥有该游戏，无需重复兑换"
                         );
                     }
+                    return existing;
+                })
+                .orElseGet(() -> {
+                    UserEntitlement created = new UserEntitlement();
+                    created.setUserId(teacher.getId());
+                    created.setGameId(game.getId());
+                    return created;
                 });
 
-        UserEntitlement entitlement = new UserEntitlement();
-        entitlement.setUserId(teacher.getId());
-        entitlement.setGameId(game.getId());
         entitlement.setSource("ACTIVATION_CODE");
         entitlement.setStatus("ACTIVE");
         entitlement.setGrantedAt(Instant.now());

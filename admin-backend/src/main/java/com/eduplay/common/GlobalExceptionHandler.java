@@ -6,10 +6,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,11 +23,9 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    /** H2 的超长报错：Value too long for column "description CHARACTER VARYING(512)" */
     private static final Pattern H2_TOO_LONG =
             Pattern.compile("Value too long for column \"([A-Za-z0-9_]+)", Pattern.CASE_INSENSITIVE);
 
-    /** MySQL 的超长报错：Data too long for column 'description' at row 1 */
     private static final Pattern MYSQL_TOO_LONG =
             Pattern.compile("Data too long for column '([A-Za-z0-9_]+)'", Pattern.CASE_INSENSITIVE);
 
@@ -34,7 +37,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException ex) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+        HttpStatus status = resolveStatus(ex.getCode());
+        return ResponseEntity.status(status)
                 .body(ApiResponse.error(ex.getCode(), ex.getMessage()));
     }
 
@@ -54,23 +58,52 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error("VALIDATION_ERROR", ex.getMessage()));
     }
 
-    /**
-     * 写库被数据库拒绝：最常见的是某个字段超了 varchar(n) 的列宽。
-     *
-     * <p>不单独接这一段，它就会掉进下面的兜底，客户端只收到一句「服务器内部错误」——
-     * 与路由写错、空指针完全无法区分（v1.0.0 上架时正是卡在这里，白查了半小时网络）。
-     * 这里把列名与原因一起带出去；日志里留原文，方便对 SQL 层排查。
-     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ApiResponse.error("FILE_TOO_LARGE", "上传文件超过大小限制"));
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ApiResponse<Void>> handleBadPayload(Exception ex) {
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error("INVALID_REQUEST", "请求参数格式不正确"));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ApiResponse.error("METHOD_NOT_ALLOWED", "不支持的请求方式：" + ex.getMethod()));
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
         String cause = ex.getMostSpecificCause().getMessage();
         log.warn("写入数据库被拒绝：{}", cause);
         String column = extractColumn(cause);
-        String message = column == null
-                ? "数据无法写入数据库：字段超长或违反唯一约束，请检查各字段长度"
-                : "字段 " + column + " 的内容超过数据库列宽限制，请缩短后重试";
+        if (column != null) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("DATA_TOO_LONG",
+                            "字段 " + column + " 的内容超过数据库列宽限制，请缩短后重试"));
+        }
+        String lower = cause == null ? "" : cause.toLowerCase(Locale.ROOT);
+        if (lower.contains("unique") || lower.contains("duplicate") || lower.contains("primary key")) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("DATA_CONFLICT", "数据已存在或违反唯一性约束，请刷新后重试"));
+        }
         return ResponseEntity.badRequest()
-                .body(ApiResponse.error("DATA_INTEGRITY_VIOLATION", message));
+                .body(ApiResponse.error("DATA_INTEGRITY_VIOLATION", "数据无法写入数据库，请检查字段格式或长度"));
+    }
+
+    private static HttpStatus resolveStatus(String code) {
+        if (code == null) {
+            return HttpStatus.BAD_REQUEST;
+        }
+        return switch (code) {
+            case "UNAUTHORIZED", "INVALID_CREDENTIALS" -> HttpStatus.UNAUTHORIZED;
+            case "FORBIDDEN" -> HttpStatus.FORBIDDEN;
+            default -> code.endsWith("_NOT_FOUND") ? HttpStatus.NOT_FOUND : HttpStatus.BAD_REQUEST;
+        };
     }
 
     private static String extractColumn(String message) {

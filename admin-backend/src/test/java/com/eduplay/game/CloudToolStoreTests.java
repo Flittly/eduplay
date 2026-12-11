@@ -61,6 +61,7 @@ class CloudToolStoreTests {
     static void packagePaths(DynamicPropertyRegistry registry) {
         registry.add("eduplay.plugins.tool-package-dir", () -> directory.resolve("tools").toString());
         registry.add("eduplay.plugins.package-dir", () -> directory.resolve("games").toString());
+        registry.add("EDUPLAY_ADMIN_PASSWORD", () -> "admin123");
     }
 
     @Autowired MockMvc mvc;
