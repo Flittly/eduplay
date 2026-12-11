@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   adjustStudentPoints,
@@ -8,6 +8,8 @@ import {
   listStudentClasses,
   listStudents
 } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
+import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type {
   Student,
@@ -68,12 +70,29 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
 
   const [selectedDetail, setSelectedDetail] =
     useState<StudentPointsDetail | null>(null);
+  const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<Student | null>(null);
+  const [adjustRequestId, setAdjustRequestId] = useState("");
+  const [adjustSubmitting, setAdjustSubmitting] = useState(false);
   // 字符串态：数字态下清空输入框等于填 0，而这里提交 0 会写一条无意义的
   // 积分流水（还可能是 MANUAL_DEDUCT），必须让「空」和「0」区分开。
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
   const requestSeqRef = useRef(0);
+  const { showToast } = useFeedback();
+
+  function createRequestId(): string {
+    return typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  function openAdjustModal(student: Student) {
+    setAdjustTarget(student);
+    setAdjustAmount("");
+    setAdjustReason("");
+    setAdjustRequestId(createRequestId());
+  }
 
   async function reload() {
     const seq = requestSeqRef.current + 1;
@@ -135,8 +154,9 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
     }
   }
 
-  async function handleAdjustPoints() {
-    if (!adjustTarget) {
+  async function handleAdjustPoints(event?: FormEvent) {
+    event?.preventDefault();
+    if (!adjustTarget || adjustSubmitting) {
       return;
     }
     if (adjustAmount.trim() === "") {
@@ -149,36 +169,45 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
       return;
     }
     setError("");
+    setAdjustSubmitting(true);
     try {
       await adjustStudentPoints(token, adjustTarget.id, {
         amount,
         reason: adjustReason,
-        // 每次点击生成一个唯一标识：万一超时后重试，后端认出是同一笔操作，
-        // 只会记一次账（原先后端用随机 UUID 当幂等键，重试就等于再加一次分）。
-        requestId:
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+        // 幂等标识在打开弹窗时生成一次，连点或重试复用同一 requestId，避免重复记账。
+        requestId: adjustRequestId || createRequestId()
       });
+      const updatedName = adjustTarget.name;
+      const updatedId = adjustTarget.id;
       setAdjustTarget(null);
       setAdjustAmount("");
       setAdjustReason("");
       await reload();
-      if (selectedDetail?.student.id === adjustTarget.id) {
-        const detail = await getStudentPoints(token, adjustTarget.id);
+      if (selectedDetail?.student.id === updatedId) {
+        const detail = await getStudentPoints(token, updatedId);
         setSelectedDetail(detail);
       }
+      showToast(
+        `已为 ${updatedName} ${amount > 0 ? `+${amount}` : amount} 积分`,
+        "success"
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "修改积分失败");
+    } finally {
+      setAdjustSubmitting(false);
     }
   }
 
   async function handleShowDetail(student: Student) {
+    if (loadingDetailId !== null) return;
+    setLoadingDetailId(student.id);
     try {
       const detail = await getStudentPoints(token, student.id);
       setSelectedDetail(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载积分明细失败");
+    } finally {
+      setLoadingDetailId(null);
     }
   }
 
@@ -335,18 +364,21 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
                   <td>{student.className ?? "-"}</td>
                   <td>{student.totalPoints}</td>
                   <td>
-                    <button onClick={() => handleShowDetail(student)}>
-                      明细
-                    </button>
-                    <button
-                      onClick={() => {
-                        setAdjustTarget(student);
-                        setAdjustAmount("");
-                        setAdjustReason("");
-                      }}
-                    >
-                      改积分
-                    </button>
+                    <div className="class-actions">
+                      <button
+                        type="button"
+                        disabled={loadingDetailId === student.id}
+                        onClick={() => void handleShowDetail(student)}
+                      >
+                        {loadingDetailId === student.id ? "加载中..." : "明细"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAdjustModal(student)}
+                      >
+                        改积分
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -356,12 +388,17 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
       </section>
 
       {adjustTarget && (
-        <div className="modal-mask">
-          <div className="modal-card">
+        <Modal
+          onClose={() => setAdjustTarget(null)}
+          preventClose={adjustSubmitting}
+          ariaLabel={`调整 ${adjustTarget.name} 的积分`}
+        >
+          <form onSubmit={handleAdjustPoints}>
             <h2>调整 {adjustTarget.name} 的积分</h2>
             <label>
               积分变动
               <input
+                autoFocus
                 type="number"
                 value={adjustAmount}
                 onChange={(event) => setAdjustAmount(event.target.value)}
@@ -372,55 +409,74 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
               原因
               <input
                 value={adjustReason}
+                maxLength={32}
                 onChange={(event) => setAdjustReason(event.target.value)}
                 placeholder="例如：课堂表现"
               />
             </label>
-            <button className="primary" onClick={handleAdjustPoints}>
-              确认
-            </button>
-            <button onClick={() => setAdjustTarget(null)}>取消</button>
-          </div>
-        </div>
+            <div className="modal-actions">
+              <button
+                className="primary"
+                type="submit"
+                disabled={adjustSubmitting}
+              >
+                {adjustSubmitting ? "提交中..." : "确认"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={adjustSubmitting}
+                onClick={() => setAdjustTarget(null)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {selectedDetail && (
-        <div className="modal-mask">
-          <div className="modal-card">
-            <h2>{selectedDetail.student.name} 的积分明细</h2>
-            <p>当前积分：{selectedDetail.student.totalPoints}</p>
-            <table className="result-table">
-              <thead>
-                <tr>
-                  <th>类型</th>
-                  <th>变动</th>
-                  <th>变动后</th>
-                  <th>原因 / 来源</th>
+        <Modal
+          onClose={() => setSelectedDetail(null)}
+          ariaLabel={`${selectedDetail.student.name} 的积分明细`}
+        >
+          <h2>{selectedDetail.student.name} 的积分明细</h2>
+          <p>当前积分：{selectedDetail.student.totalPoints}</p>
+          <table className="result-table">
+            <thead>
+              <tr>
+                <th>类型</th>
+                <th>变动</th>
+                <th>变动后</th>
+                <th>原因 / 来源</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selectedDetail.ledger.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <span
+                      className={`ledger-type-badge ${
+                        CHANGE_TYPE_CLASS[item.changeType] ??
+                        "ledger-type-other"
+                      }`}
+                    >
+                      {ledgerTypeLabel(item.changeType)}
+                    </span>
+                  </td>
+                  <td>{item.amount > 0 ? `+${item.amount}` : item.amount}</td>
+                  <td>{item.balanceAfter}</td>
+                  <td>{ledgerReason(item)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {selectedDetail.ledger.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <span
-                        className={`ledger-type-badge ${
-                          CHANGE_TYPE_CLASS[item.changeType] ??
-                          "ledger-type-other"
-                        }`}
-                      >
-                        {ledgerTypeLabel(item.changeType)}
-                      </span>
-                    </td>
-                    <td>{item.amount > 0 ? `+${item.amount}` : item.amount}</td>
-                    <td>{item.balanceAfter}</td>
-                    <td>{ledgerReason(item)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <button onClick={() => setSelectedDetail(null)}>关闭</button>
+              ))}
+            </tbody>
+          </table>
+          <div className="modal-actions">
+            <button type="button" onClick={() => setSelectedDetail(null)}>
+              关闭
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       <div className="page-footer-actions">

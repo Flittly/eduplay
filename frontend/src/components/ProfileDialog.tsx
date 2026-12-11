@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { updateProfile } from "../api";
-import { useModalPresence } from "../modalStore";
+import Modal from "./Modal";
 import type { User } from "../types";
 
 interface ProfileDialogProps {
@@ -16,7 +16,6 @@ export default function ProfileDialog({
   onClose,
   onUpdated
 }: ProfileDialogProps) {
-  useModalPresence(true);
   const [nickname, setNickname] = useState(user.nickname);
   const [phone, setPhone] = useState(user.phone ?? "");
   const [email, setEmail] = useState(user.email ?? "");
@@ -26,7 +25,9 @@ export default function ProfileDialog({
   const [error, setError] = useState("");
   const [savedTip, setSavedTip] = useState(false);
 
-  async function handleSave() {
+  async function handleSave(event?: FormEvent) {
+    event?.preventDefault();
+    if (saving) return;
     setError("");
     setSavedTip(false);
     if (!nickname.trim()) {
@@ -52,12 +53,8 @@ export default function ProfileDialog({
   }
 
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div
-        className="modal-card profile-modal"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header className="info-modal-head">
+    <Modal onClose={onClose} className="profile-modal" ariaLabel="个人信息">
+      <header className="info-modal-head">
           <div>
             <p className="page-kicker">个人信息</p>
             <h2>{user.username}</h2>
@@ -72,7 +69,7 @@ export default function ProfileDialog({
           </button>
         </header>
 
-        <div className="profile-form">
+        <form className="profile-form" onSubmit={handleSave}>
           <label>
             用户名
             <input value={user.username} disabled />
@@ -135,9 +132,8 @@ export default function ProfileDialog({
           <div className="profile-actions">
             <button
               className="primary"
-              type="button"
+              type="submit"
               disabled={saving}
-              onClick={handleSave}
             >
               {saving ? "保存中..." : "保存"}
             </button>
@@ -145,8 +141,7 @@ export default function ProfileDialog({
               关闭
             </button>
           </div>
-        </div>
-      </div>
-    </div>
+        </form>
+    </Modal>
   );
 }

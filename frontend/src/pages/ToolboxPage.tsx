@@ -2,6 +2,7 @@ import { Dices, Gift, LayoutGrid, ListChecks, Package } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { listInstalledTools, uninstallTool } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
 import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
 import { syncPluginInstallations } from "../pluginUsage";
@@ -16,6 +17,7 @@ const builtInTools = [
 
 export default function ToolboxPage({ token }: { token: string }) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [tools, setTools] = useState<ToolPlugin[]>([]);
   const [error, setError] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
@@ -31,13 +33,20 @@ export default function ToolboxPage({ token }: { token: string }) {
   }, [token]);
 
   async function remove(tool: ToolPlugin) {
-    if (!window.confirm(`${t("plugins.confirmRemove")} ${tool.name}?`)) return;
+    const confirmed = await confirm({
+      title: t("plugins.confirmRemove"),
+      message: `${t("plugins.confirmRemove")} ${tool.name}？`,
+      confirmText: "确认卸载",
+      danger: true
+    });
+    if (!confirmed) return;
     setError("");
     setRemoving(tool.toolCode);
     try {
       await uninstallTool(token, tool.toolCode);
       syncPluginInstallations(token);
       setTools((items) => items.filter((item) => item.toolCode !== tool.toolCode));
+      showToast(`已卸载：${tool.name}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("plugins.loadFailed"));
     } finally {

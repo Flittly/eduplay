@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { deleteClass, listClasses, setClassMonitor } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
+import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type { ClassSummary } from "../types";
 
@@ -9,11 +11,14 @@ interface ClassesPageProps {
 
 export default function ClassesPage({ token }: ClassesPageProps) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [monitorTarget, setMonitorTarget] = useState<ClassSummary | null>(null);
   const [monitorName, setMonitorName] = useState("");
+  const [savingMonitor, setSavingMonitor] = useState(false);
+  const [deletingClass, setDeletingClass] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
@@ -35,11 +40,13 @@ export default function ClassesPage({ token }: ClassesPageProps) {
     setMonitorTarget(item);
   }
 
-  async function saveMonitor() {
-    if (!monitorTarget) {
+  async function saveMonitor(event?: FormEvent) {
+    event?.preventDefault();
+    if (!monitorTarget || savingMonitor) {
       return;
     }
     setError("");
+    setSavingMonitor(true);
     try {
       await setClassMonitor(
         token,
@@ -48,24 +55,35 @@ export default function ClassesPage({ token }: ClassesPageProps) {
       );
       setMonitorTarget(null);
       await load();
+      showToast("课代表已更新", "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存课代表失败");
+    } finally {
+      setSavingMonitor(false);
     }
   }
 
   async function remove(item: ClassSummary) {
-    const confirmText =
-      `确定删除班级「${item.className}」吗？\n` +
-      `该班级共 ${item.studentCount} 名学生，删除后本机中的学生与积分将全部清除，且不可恢复。`;
-    if (!window.confirm(confirmText)) {
+    if (deletingClass) return;
+    const confirmed = await confirm({
+      title: `删除班级「${item.className}」`,
+      message: `该班级共 ${item.studentCount} 名学生，删除后本机中的学生与积分将全部清除，且不可恢复。`,
+      confirmText: "确认删除",
+      danger: true
+    });
+    if (!confirmed) {
       return;
     }
     setError("");
+    setDeletingClass(item.className);
     try {
       await deleteClass(token, item.className);
       await load();
+      showToast(`已删除班级「${item.className}」`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除班级失败");
+    } finally {
+      setDeletingClass(null);
     }
   }
 
@@ -116,8 +134,20 @@ export default function ClassesPage({ token }: ClassesPageProps) {
                   </td>
                   <td>
                     <div className="class-actions">
-                      <button onClick={() => openMonitor(item)}>设课代表</button>
-                      <button onClick={() => remove(item)}>删除班级</button>
+                      <button
+                        type="button"
+                        disabled={Boolean(deletingClass)}
+                        onClick={() => openMonitor(item)}
+                      >
+                        设课代表
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(deletingClass)}
+                        onClick={() => void remove(item)}
+                      >
+                        {deletingClass === item.className ? "删除中..." : "删除班级"}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -128,23 +158,37 @@ export default function ClassesPage({ token }: ClassesPageProps) {
       </section>
 
       {monitorTarget && (
-        <div className="modal-mask">
-          <div className="modal-card">
+        <Modal
+          onClose={() => setMonitorTarget(null)}
+          preventClose={savingMonitor}
+          ariaLabel={`设置 ${monitorTarget.className} 课代表`}
+        >
+          <form onSubmit={saveMonitor}>
             <h2>设置 {monitorTarget.className} 课代表</h2>
             <label>
               课代表姓名
               <input
+                autoFocus
                 value={monitorName}
                 onChange={(event) => setMonitorName(event.target.value)}
                 placeholder="填写学生姓名，留空表示清除"
               />
             </label>
-            <button className="primary" onClick={saveMonitor}>
-              保存
-            </button>
-            <button onClick={() => setMonitorTarget(null)}>取消</button>
-          </div>
-        </div>
+            <div className="modal-actions">
+              <button className="primary" type="submit" disabled={savingMonitor}>
+                {savingMonitor ? "保存中..." : "保存"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={savingMonitor}
+                onClick={() => setMonitorTarget(null)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import {
   listInstalledGames,
   uninstallGame
 } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
 import InfoDialog from "../components/InfoDialog";
 import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
@@ -16,6 +17,7 @@ interface DashboardPageProps {
 
 export default function DashboardPage({ token }: DashboardPageProps) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [games, setGames] = useState<InstalledGame[]>([]);
   const [selectedTag, setSelectedTag] = useState("");
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
@@ -52,7 +54,13 @@ export default function DashboardPage({ token }: DashboardPageProps) {
   }, [token]);
 
   async function handleUninstall(game: InstalledGame) {
-    if (!window.confirm(`确定卸载“${game.name}”吗？卸载后本机将不再保留该游戏。`)) {
+    const confirmed = await confirm({
+      title: `卸载「${game.name}」`,
+      message: "卸载后本机将不再保留该游戏，需要时可从商城重新下载。",
+      confirmText: "确认卸载",
+      danger: true
+    });
+    if (!confirmed) {
       return;
     }
     setUninstallCode(game.gameCode);
@@ -63,6 +71,7 @@ export default function DashboardPage({ token }: DashboardPageProps) {
       syncPluginInstallations(token);
       setGames(await listInstalledGames(token));
       setNotice(`已卸载：${game.name}`);
+      showToast(`已卸载：${game.name}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "卸载游戏失败");
     } finally {

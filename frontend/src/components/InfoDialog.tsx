@@ -1,4 +1,4 @@
-import { useModalPresence } from "../modalStore";
+import Modal from "./Modal";
 import type { GameTag } from "../types";
 
 export const PLATFORM_DEVELOPER = "奇偶瓜肥实验室";
@@ -17,13 +17,8 @@ interface InfoDialogProps {
 }
 
 export default function InfoDialog({ game, onClose }: InfoDialogProps) {
-  useModalPresence(true);
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div
-        className="modal-card info-modal"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <Modal onClose={onClose} className="info-modal" ariaLabel={game ? "游戏介绍" : "关于平台"}>
         <header className="info-modal-head">
           <div>
             <p className="page-kicker">
@@ -107,7 +102,6 @@ export default function InfoDialog({ game, onClose }: InfoDialogProps) {
             知道了
           </button>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }

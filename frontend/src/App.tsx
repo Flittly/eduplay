@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import AppLayout from "./layout/AppLayout";
 import { LanguageProvider } from "./i18n";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { FeedbackProvider } from "./components/FeedbackProvider";
 import { ApiError, getCurrentUser, logout, setUnauthorizedHandler } from "./api";
 import { syncPluginInstallations } from "./pluginUsage";
 import type { User } from "./types";
@@ -123,14 +124,15 @@ export default function App() {
   return (
     <ErrorBoundary>
       <LanguageProvider>
-        <Suspense
-          fallback={
-            <div className="page-content">
-              <p className="panel-empty">正在加载页面...</p>
-            </div>
-          }
-        >
-          <Routes>
+        <FeedbackProvider>
+          <Suspense
+            fallback={
+              <div className="page-content">
+                <p className="panel-empty">正在加载页面...</p>
+              </div>
+            }
+          >
+            <Routes>
         <Route
           path="/login"
           element={
@@ -266,8 +268,9 @@ export default function App() {
           path="*"
           element={<Navigate to={user ? "/" : "/login"} replace />}
         />
-          </Routes>
-        </Suspense>
+            </Routes>
+          </Suspense>
+        </FeedbackProvider>
       </LanguageProvider>
     </ErrorBoundary>
   );

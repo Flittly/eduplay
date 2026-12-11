@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Package } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -16,7 +16,9 @@ import {
   listInstalledTools,
   uninstallGame
 } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
 import InfoDialog from "../components/InfoDialog";
+import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import { syncPluginInstallations } from "../pluginUsage";
 import {
@@ -70,6 +72,7 @@ function isNewerVersion(candidate: string, current: string): boolean {
 
 export default function StorePage({ token }: StorePageProps) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const isToolStore = params.get("category") === "tools";
   const [games, setGames] = useState<StoreGame[]>([]);
@@ -286,7 +289,13 @@ export default function StorePage({ token }: StorePageProps) {
   }
 
   async function handleUninstall(game: StoreGame) {
-    if (!window.confirm(`确定卸载 ${game.name} 吗？`)) {
+    const confirmed = await confirm({
+      title: `卸载「${game.name}」`,
+      message: "卸载后本机将不再保留该游戏，需要时可重新从商城安装。",
+      confirmText: "确认卸载",
+      danger: true
+    });
+    if (!confirmed) {
       return;
     }
     setBusyGameCode(game.gameCode);
@@ -295,6 +304,7 @@ export default function StorePage({ token }: StorePageProps) {
       await uninstallGame(token, game.gameCode);
       syncPluginInstallations(token);
       await loadStore(await loadInstalled());
+      showToast(`已卸载：${game.name}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "卸载失败");
     } finally {
@@ -326,18 +336,28 @@ export default function StorePage({ token }: StorePageProps) {
 
         {categories}
 
-        <section className="cloud-login-card">
+        <form
+          className="cloud-login-card"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (!cloudBusy && cloudUsername.trim() && cloudPassword.trim()) {
+              void handleCloudSubmit();
+            }
+          }}
+        >
           <h2>登录云端账号</h2>
           <p>登录云端教师账号后，即可下载游戏和工具。</p>
 
           <div className="login-tabs">
             <button
+              type="button"
               className={cloudMode === "login" ? "active" : ""}
               onClick={() => setCloudMode("login")}
             >
               登录
             </button>
             <button
+              type="button"
               className={cloudMode === "register" ? "active" : ""}
               onClick={() => setCloudMode("register")}
             >
@@ -386,11 +406,11 @@ export default function StorePage({ token }: StorePageProps) {
           {cloudError && <div className="error">{cloudError}</div>}
 
           <button
+            type="submit"
             className="primary"
             disabled={
               cloudBusy || !cloudUsername.trim() || !cloudPassword.trim()
             }
-            onClick={handleCloudSubmit}
           >
             {cloudBusy
               ? "处理中..."
@@ -398,7 +418,7 @@ export default function StorePage({ token }: StorePageProps) {
                 ? "登录云端账号"
                 : "注册云端账号"}
           </button>
-        </section>
+        </form>
       </div>
     );
   }
@@ -577,28 +597,49 @@ export default function StorePage({ token }: StorePageProps) {
       )}
 
       {redeemGame && (
-        <div className="modal-mask">
-          <div className="modal-card">
+        <Modal
+          onClose={() => setRedeemGame(null)}
+          preventClose={redeeming}
+          ariaLabel={`兑换 ${redeemGame.name}`}
+        >
+          <form
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              if (code.trim() && !redeeming) {
+                void handleRedeem();
+              }
+            }}
+          >
             <h2>兑换 {redeemGame.name}</h2>
             <p>请输入购买后获得的激活码</p>
             <label>
               激活码
               <input
+                autoFocus
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
                 placeholder="PROVINCE-PUZZLE-2026"
               />
             </label>
-            <button
-              className="primary"
-              disabled={!code.trim() || redeeming}
-              onClick={handleRedeem}
-            >
-              {redeeming ? "兑换中..." : "确认兑换"}
-            </button>
-            <button onClick={() => setRedeemGame(null)}>取消</button>
-          </div>
-        </div>
+            <div className="modal-actions">
+              <button
+                type="submit"
+                className="primary"
+                disabled={!code.trim() || redeeming}
+              >
+                {redeeming ? "兑换中..." : "确认兑换"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={redeeming}
+                onClick={() => setRedeemGame(null)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
       </>}
     </div>
@@ -611,6 +652,7 @@ function ToolStore({ token, cloudToken, onAuthError }: {
   onAuthError: (err: unknown) => boolean;
 }) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [catalog, setCatalog] = useState<StoreTool[]>([]);
   const [installed, setInstalled] = useState<ToolPlugin[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -705,20 +747,55 @@ function ToolStore({ token, cloudToken, onAuthError }: {
           );
         })}
       </div>
-      {redeemTool && <div className="modal-mask">
-        <form className="modal-card" role="dialog" aria-modal="true" aria-labelledby="tool-redeem-title" onSubmit={(event) => {
-          event.preventDefault();
-          void redeem();
-        }}>
-          <h2 id="tool-redeem-title">{t("plugins.redeem")} · {redeemTool.name}</h2>
-          <label>{t("plugins.codeLabel")}
-            <input autoFocus value={redeemCode} maxLength={64} onChange={(event) => setRedeemCode(event.target.value)} />
-          </label>
-          {redeemError && <div className="error" role="alert">{redeemError}</div>}
-          <button type="submit" className="primary" disabled={Boolean(busy) || !redeemCode.trim()}>{t("plugins.redeemConfirm")}</button>
-          <button type="button" className="secondary" disabled={Boolean(busy)} onClick={() => setRedeemTool(null)}>{t("plugins.cancel")}</button>
-        </form>
-      </div>}
+      {redeemTool && (
+        <Modal
+          onClose={() => setRedeemTool(null)}
+          preventClose={Boolean(busy)}
+          ariaLabel={`${t("plugins.redeem")} · ${redeemTool.name}`}
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void redeem();
+            }}
+          >
+            <h2 id="tool-redeem-title">
+              {t("plugins.redeem")} · {redeemTool.name}
+            </h2>
+            <label>
+              {t("plugins.codeLabel")}
+              <input
+                autoFocus
+                value={redeemCode}
+                maxLength={64}
+                onChange={(event) => setRedeemCode(event.target.value)}
+              />
+            </label>
+            {redeemError && (
+              <div className="error" role="alert">
+                {redeemError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button
+                type="submit"
+                className="primary"
+                disabled={Boolean(busy) || !redeemCode.trim()}
+              >
+                {t("plugins.redeemConfirm")}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={Boolean(busy)}
+                onClick={() => setRedeemTool(null)}
+              >
+                {t("plugins.cancel")}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </>
   );
 }

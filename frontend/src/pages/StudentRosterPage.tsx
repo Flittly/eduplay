@@ -1,5 +1,5 @@
 import { Download, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   addStudent,
@@ -9,6 +9,8 @@ import {
   listStudents,
   updateStudent
 } from "../api";
+import { useFeedback } from "../components/FeedbackProvider";
+import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type { Student, StudentImportResult } from "../types";
 
@@ -18,6 +20,7 @@ interface StudentRosterPageProps {
 
 export default function StudentRosterPage({ token }: StudentRosterPageProps) {
   const { t } = useTranslation();
+  const { confirm, showToast } = useFeedback();
   const [students, setStudents] = useState<Student[]>([]);
   const [classList, setClassList] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState("ALL");
@@ -28,6 +31,9 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
   const [importResult, setImportResult] =
     useState<StudentImportResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [addingStudent, setAddingStudent] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [newName, setNewName] = useState("");
   const [newStudentNo, setNewStudentNo] = useState("");
@@ -111,7 +117,9 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
     }
   }
 
-  async function handleAddStudent() {
+  async function handleAddStudent(event?: FormEvent) {
+    event?.preventDefault();
+    if (addingStudent) return;
     setError("");
     const initialPoints =
       newPoints.trim() === "" ? 0 : Number(newPoints);
@@ -119,6 +127,7 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
       setError("初始积分必须是不小于 0 的整数");
       return;
     }
+    setAddingStudent(true);
     try {
       await addStudent(token, {
         name: newName,
@@ -126,27 +135,40 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
         className: newClassName,
         initialPoints
       });
+      const addedName = newName.trim();
       setNewName("");
       setNewStudentNo("");
       setNewClassName("");
       setNewPoints("0");
-      await reloadClasses();
-      await reload();
+      await Promise.all([reloadClasses(), reload()]);
+      showToast(`已添加学生：${addedName}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加学生失败");
+    } finally {
+      setAddingStudent(false);
     }
   }
 
   async function handleDelete(student: Student) {
-    if (!window.confirm(`确定删除 ${student.name} 吗？`)) {
+    if (deletingId !== null) return;
+    const confirmed = await confirm({
+      title: `删除学生「${student.name}」`,
+      message: "删除后该学生的积分记录也会一并清除，且不可恢复。",
+      confirmText: "确认删除",
+      danger: true
+    });
+    if (!confirmed) {
       return;
     }
+    setDeletingId(student.id);
     try {
       await deleteStudent(token, student.id);
-      await reloadClasses();
-      await reload();
+      await Promise.all([reloadClasses(), reload()]);
+      showToast(`已删除学生：${student.name}`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除学生失败");
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -158,8 +180,9 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
     setEditPoints(String(student.totalPoints));
   }
 
-  async function handleUpdateStudent() {
-    if (!editTarget) {
+  async function handleUpdateStudent(event?: FormEvent) {
+    event?.preventDefault();
+    if (!editTarget || savingEdit) {
       return;
     }
     if (editPoints.trim() === "") {
@@ -173,16 +196,19 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
     }
     // 把「原有积分改成 0」当成高危操作再确认一次：这条记录会被后端
     // 记成一笔 MANUAL_DEDUCT 流水，事后很难分辨是误触还是真的清零。
-    if (
-      totalPoints === 0 &&
-      editTarget.totalPoints !== 0 &&
-      !window.confirm(
-        `确定把 ${editTarget.name} 的积分从 ${editTarget.totalPoints} 清零吗？`
-      )
-    ) {
-      return;
+    if (totalPoints === 0 && editTarget.totalPoints !== 0) {
+      const confirmedZero = await confirm({
+        title: "确认清零积分",
+        message: `确定把 ${editTarget.name} 的积分从 ${editTarget.totalPoints} 清零吗？`,
+        confirmText: "确认清零",
+        danger: true
+      });
+      if (!confirmedZero) {
+        return;
+      }
     }
     setError("");
+    setSavingEdit(true);
     try {
       await updateStudent(token, editTarget.id, {
         name: editName,
@@ -191,10 +217,12 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
         totalPoints
       });
       setEditTarget(null);
-      await reloadClasses();
-      await reload();
+      await Promise.all([reloadClasses(), reload()]);
+      showToast("学生信息已更新", "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "修改学生失败");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -277,7 +305,7 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
 
       <section className="panel">
         <h2>添加学生</h2>
-        <div className="add-student-form">
+        <form className="add-student-form" onSubmit={handleAddStudent}>
           <input
             value={newName}
             onChange={(event) => setNewName(event.target.value)}
@@ -300,10 +328,10 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
             onChange={(event) => setNewPoints(event.target.value)}
             placeholder="初始积分"
           />
-          <button className="primary" onClick={handleAddStudent}>
-            添加
+          <button className="primary" type="submit" disabled={addingStudent}>
+            {addingStudent ? "添加中..." : "添加"}
           </button>
-        </div>
+        </form>
       </section>
 
       <section className="panel">
@@ -348,8 +376,22 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
                   <td>{student.className ?? "-"}</td>
                   <td>{student.totalPoints}</td>
                   <td>
-                    <button onClick={() => openEdit(student)}>修改</button>
-                    <button onClick={() => handleDelete(student)}>删除</button>
+                    <div className="class-actions">
+                      <button
+                        type="button"
+                        disabled={deletingId === student.id}
+                        onClick={() => openEdit(student)}
+                      >
+                        修改
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === student.id}
+                        onClick={() => void handleDelete(student)}
+                      >
+                        {deletingId === student.id ? "删除中..." : "删除"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -359,12 +401,17 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
       </section>
 
       {editTarget && (
-        <div className="modal-mask">
-          <div className="modal-card">
+        <Modal
+          onClose={() => setEditTarget(null)}
+          preventClose={savingEdit}
+          ariaLabel="修改学生"
+        >
+          <form onSubmit={handleUpdateStudent}>
             <h2>修改学生</h2>
             <label>
               姓名
               <input
+                autoFocus
                 value={editName}
                 onChange={(event) => setEditName(event.target.value)}
               />
@@ -392,12 +439,21 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
                 onChange={(event) => setEditPoints(event.target.value)}
               />
             </label>
-            <button className="primary" onClick={handleUpdateStudent}>
-              保存
-            </button>
-            <button onClick={() => setEditTarget(null)}>取消</button>
-          </div>
-        </div>
+            <div className="modal-actions">
+              <button className="primary" type="submit" disabled={savingEdit}>
+                {savingEdit ? "保存中..." : "保存"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={savingEdit}
+                onClick={() => setEditTarget(null)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       <div className="page-footer-actions">
