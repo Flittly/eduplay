@@ -9,6 +9,7 @@ import {
   listStudents
 } from "../api";
 import { useFeedback } from "../components/FeedbackProvider";
+import LoadingSkeleton from "../components/LoadingSkeleton";
 import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type {
@@ -432,7 +433,7 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
           </div>
         )}
         {loading ? (
-          <p>正在加载学生...</p>
+          <LoadingSkeleton rows={5} label="正在加载学生..." />
         ) : students.length === 0 ? (
           <p className="panel-empty">
             暂无学生数据，请先到「学生管理」导入或添加学生。

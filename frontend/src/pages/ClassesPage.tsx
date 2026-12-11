@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { deleteClass, listClasses, setClassMonitor } from "../api";
 import { useFeedback } from "../components/FeedbackProvider";
+import LoadingSkeleton from "../components/LoadingSkeleton";
 import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type { ClassSummary } from "../types";
@@ -101,7 +102,7 @@ export default function ClassesPage({ token }: ClassesPageProps) {
 
       <section className="panel">
         {loading ? (
-          <p>正在加载班级...</p>
+          <LoadingSkeleton rows={4} label="正在加载班级..." />
         ) : classes.length === 0 ? (
           <p className="panel-empty">
             暂无班级数据，请先到「学生管理」导入或添加学生。

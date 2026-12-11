@@ -725,7 +725,7 @@ export default function GamePage({ token }: GamePageProps) {
                 : needsRoster && selectedStudents.length > 1
                   ? "calc(100vh - 180px)"
                   : "calc(100vh - 150px)",
-              minHeight: isFullscreen ? 0 : 540,
+              minHeight: isFullscreen ? 0 : 420,
               border: "none",
               display: "block"
             }}

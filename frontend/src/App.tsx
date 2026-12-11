@@ -4,6 +4,7 @@ import AppLayout from "./layout/AppLayout";
 import { LanguageProvider } from "./i18n";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { FeedbackProvider } from "./components/FeedbackProvider";
+import LoadingSkeleton from "./components/LoadingSkeleton";
 import { ApiError, getCurrentUser, logout, setUnauthorizedHandler } from "./api";
 import { syncPluginInstallations } from "./pluginUsage";
 import type { User } from "./types";
@@ -128,7 +129,9 @@ export default function App() {
           <Suspense
             fallback={
               <div className="page-content">
-                <p className="panel-empty">正在加载页面...</p>
+                <section className="panel">
+                  <LoadingSkeleton rows={5} label="正在加载页面..." />
+                </section>
               </div>
             }
           >

@@ -3,6 +3,8 @@ import {
   Info,
   LogOut,
   Map,
+  PanelLeftClose,
+  PanelLeftOpen,
   School,
   Settings,
   ShoppingBag,
@@ -32,14 +34,33 @@ export default function AppLayout({
 }: AppLayoutProps) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("eduplay.sidebar.collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const { t } = useTranslation();
+
+  function toggleSidebar() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("eduplay.sidebar.collapsed", next ? "1" : "0");
+      } catch {
+        // 忽略存储异常
+      }
+      return next;
+    });
+  }
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `side-link ${isActive ? "active" : ""}`;
 
   return (
     <>
-      <div className="app-shell">
+      <div className={`app-shell${collapsed ? " is-collapsed" : ""}`}>
         <aside className="sidebar">
           <div className="brand">
             <img
@@ -47,11 +68,22 @@ export default function AppLayout({
               src="/eduplay-logo.png"
               alt="EduPlay"
             />
-            <div>
-              <strong>EduPlay</strong>
-              <span>奇偶瓜肥教育平台</span>
-              <span className="brand-version">v{__APP_VERSION__}</span>
-            </div>
+            {!collapsed && (
+              <div className="brand-text">
+                <strong>EduPlay</strong>
+                <span>奇偶瓜肥教育平台</span>
+                <span className="brand-version">v{__APP_VERSION__}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              className="sidebar-toggle"
+              title={collapsed ? "展开侧边栏" : "收起侧边栏"}
+              aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+              onClick={toggleSidebar}
+            >
+              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
           </div>
 
           <nav className="side-nav">

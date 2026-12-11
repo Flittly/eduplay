@@ -10,6 +10,7 @@ import {
   updateStudent
 } from "../api";
 import { useFeedback } from "../components/FeedbackProvider";
+import LoadingSkeleton from "../components/LoadingSkeleton";
 import Modal from "../components/Modal";
 import { useTranslation } from "../i18n";
 import type { Student, StudentImportResult } from "../types";
@@ -407,7 +408,7 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
           ))}
         </div>
         {loading ? (
-          <p>正在加载学生...</p>
+          <LoadingSkeleton rows={5} label="正在加载学生..." />
         ) : displayedStudents.length === 0 ? (
           <p className="panel-empty">没有匹配的学生记录。</p>
         ) : (

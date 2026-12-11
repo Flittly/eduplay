@@ -6,6 +6,7 @@ import {
 } from "../api";
 import { useFeedback } from "../components/FeedbackProvider";
 import InfoDialog from "../components/InfoDialog";
+import LoadingSkeleton from "../components/LoadingSkeleton";
 import PluginImport from "../components/PluginImport";
 import { useTranslation } from "../i18n";
 import { syncPluginInstallations } from "../pluginUsage";
@@ -80,7 +81,13 @@ export default function DashboardPage({ token }: DashboardPageProps) {
   }
 
   if (loading) {
-    return <div className="page-content">正在加载游戏中心...</div>;
+    return (
+      <div className="page-content">
+        <section className="panel">
+          <LoadingSkeleton rows={5} label="正在加载游戏中心..." />
+        </section>
+      </div>
+    );
   }
 
   const tagNames = Array.from(
