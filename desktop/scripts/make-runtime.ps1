@@ -22,7 +22,7 @@ if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force
 Write-Output "==> Building trimmed JRE runtime with jlink"
 Write-Output "    JDK:    $JavaHome"
 Write-Output "    Output: $Output"
-& $jlink --add-modules $modules --strip-debug --no-header-files --no-man-pages --include-locales=en,zh-CN --output $tmp
+& $jlink --add-modules $modules --compress=zip-6 --vm=server --strip-debug --no-header-files --no-man-pages --include-locales=en,zh-CN --output $tmp
 if ($LASTEXITCODE -ne 0) { throw 'jlink failed' }
 if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
 Move-Item -LiteralPath $tmp -Destination $runtime

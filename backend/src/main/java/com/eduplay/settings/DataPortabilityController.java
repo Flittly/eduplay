@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -83,7 +84,7 @@ public class DataPortabilityController {
     }
 
     @GetMapping("/export-data")
-    public ResponseEntity<byte[]> exportData() throws IOException {
+    public ResponseEntity<StreamingResponseBody> exportData() throws IOException {
         AuthContext.requireAdmin();
         requireFileH2();
 
@@ -94,13 +95,26 @@ public class DataPortabilityController {
             // 统一换成 / 最稳妥（Java 和 H2 都认）。
             String target = snapshot.toAbsolutePath().toString().replace('\\', '/');
             jdbcTemplate.execute("BACKUP TO '" + target.replace("'", "''") + "'");
-
-            byte[] body = repack(snapshot, restoreManual());
-            log.info("导出数据快照成功：{} 字节", body.length);
-            return fileResponse(body, "eduplay-data-" + LocalDateTime.now().format(FILE_STAMP) + ".zip");
-        } finally {
+        } catch (RuntimeException ex) {
             deleteQuietly(tempDir);
+            throw ex;
         }
+
+        String filename = "eduplay-data-" + LocalDateTime.now().format(FILE_STAMP) + ".zip";
+        String manual = restoreManual();
+        StreamingResponseBody body = outputStream -> {
+            try {
+                repackToStream(snapshot, manual, outputStream);
+                log.info("流式导出数据快照成功：{}", filename);
+            } finally {
+                deleteQuietly(tempDir);
+            }
+        };
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(body);
     }
 
     @GetMapping("/diagnose")
@@ -127,14 +141,12 @@ public class DataPortabilityController {
      * 原样返回也能用，但老师打开来看只有一个孤零零的数据库文件，不知道该拿它干什么。
      * 所以重新打一次包，多塞一份中文说明。
      */
-    private byte[] repack(Path h2Snapshot, String manual) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+    private void repackToStream(Path h2Snapshot, String manual, java.io.OutputStream out) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(out);
              ZipFile source = new ZipFile(h2Snapshot.toFile())) {
 
             ZipEntry dbEntry = source.getEntry("eduplay.mv.db");
             if (dbEntry == null) {
-                // 理论上不会发生；真发生了也比返回一个空包好定位
                 throw new IOException("H2 备份包内没有 eduplay.mv.db");
             }
             zip.putNextEntry(new ZipEntry("eduplay.mv.db"));
@@ -145,7 +157,6 @@ public class DataPortabilityController {
 
             putEntry(zip, "如何恢复数据.txt", manual);
         }
-        return out.toByteArray();
     }
 
     private String restoreManual() {

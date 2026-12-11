@@ -5,12 +5,23 @@ spring:
     driver-class-name: org.h2.Driver
     username: sa
     password:
+    hikari:
+      # 单机本地 H2 无需 10 个并发连接，收紧连接池可降低内存占用
+      maximum-pool-size: 4
+      minimum-idle: 1
   jpa:
     hibernate:
       ddl-auto: validate
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+server:
+  tomcat:
+    threads:
+      # 单机桌面端无需默认 200 线程，收紧线程池在 32 位 JVM 上可显著节省原生线程栈内存
+      max: 16
+      min-spare: 2
 
 eduplay:
   cloud:

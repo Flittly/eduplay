@@ -261,6 +261,7 @@ function resolveJvmArgs(jarPath) {
 
   const startup = [
     "-XX:TieredStopAtLevel=1",
+    "-XX:+UseSerialGC",
     "-Dspring.jmx.enabled=false"
   ];
   // 若打包产物包含 AppCDS 共享类归档（application.jsa），自动挂载以加速冷启动
@@ -273,7 +274,7 @@ function resolveJvmArgs(jarPath) {
   if (process.arch === "ia32") {
     return ["-Xms64m", "-Xmx768m", "-server", ...startup];
   }
-  return startup;
+  return ["-Xms64m", "-Xmx512m", ...startup];
 }
 
 /** 构造传给本地 java.exe 的干净环境变量，过滤可能干扰 Spring Boot / JVM 的宿主变量。 */
@@ -1329,6 +1330,7 @@ async function createWindowInner() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: false,
       preload: path.join(__dirname, "preload.js")
     }
   });
@@ -1560,15 +1562,7 @@ function ensureBallSize(trigger) {
  * 每次 showBall() 前还会主动纠正一次。
  */
 function startBallSizeGuard() {
-  if (ballSizeGuardTimer) return;
-  ballSizeGuardTimer = setInterval(() => {
-    if (!ballWindow || ballWindow.isDestroyed()) {
-      stopBallSizeGuard();
-      return;
-    }
-    if (!ballWindow.isVisible()) return;
-    ensureBallSize("watchdog");
-  }, 2000);
+  // 已由 resize / zoom-changed / show / hide 事件驱动兜底，不再常驻 2 秒轮询定时器
 }
 
 function stopBallSizeGuard() {
@@ -1610,6 +1604,7 @@ function createBallWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: false,
       // 页面缩放从 1 起步，且下面 did-finish-load 会再钉一次
       zoomFactor: 1,
       preload: path.join(__dirname, "preload.js")
@@ -1743,8 +1738,16 @@ function expandFromBall() {
 
 function collapseToBall() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.hide();
   showBall();
+  // 32 位低内存机或显式开启低内存模式时，收起即销毁主窗以释放 WebGL/渲染内存，
+  // 再次点球时 expandFromBall() 会复用已运行的本地后端快速重建主窗。
+  const lowMem = process.arch === "ia32" || Boolean(readDesktopSettings().ballLowMemory);
+  if (lowMem) {
+    mainWindow.destroy();
+    mainWindow = null;
+  } else {
+    mainWindow.hide();
+  }
 }
 
 function quitCompletely() {
@@ -1824,7 +1827,7 @@ function registerBallIpc() {
   // 设置侧
   ipcMain.handle("desktop:get-settings", () => readDesktopSettings());
   ipcMain.handle("desktop:set-setting", (_event, key, value) => {
-    const allowed = ["ballMode", "startMinimized"];
+    const allowed = ["ballMode", "startMinimized", "ballLowMemory"];
     if (!allowed.includes(key)) return readDesktopSettings();
     const next = writeDesktopSettings({ [key]: !!value });
     if (key === "ballMode" && value === true) {
@@ -1897,6 +1900,10 @@ app.on("window-all-closed", () => {
   if (!ballModeEnabled() || !ballWindow || ballWindow.isDestroyed()) {
     app.quit();
   }
+});
+
+app.on("child-process-gone", (_event, details) => {
+  ballLog("CHILD-PROCESS-GONE", `type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
 });
 
 app.on("before-quit", (event) => {
