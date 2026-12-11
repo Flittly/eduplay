@@ -9,5 +9,5 @@ rem ============================================================
 set SERVER__PORT=
 set SERVER__HOST=
 cd /d "%~dp0admin-backend"
-"C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\java.exe" -jar target\eduplay-admin-backend-1.5.1.jar --server.port=17070 --logging.file.name=cloud-run.log
+"C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\java.exe" -jar target\eduplay-admin-backend-1.5.5.jar --server.port=17070 --logging.file.name=cloud-run.log
 pause
