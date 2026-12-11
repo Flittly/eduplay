@@ -148,10 +148,7 @@ export default function AppLayout({
           user={user}
           token={token}
           onClose={() => setProfileOpen(false)}
-          onUpdated={(updated) => {
-            onUserUpdated(updated);
-            setProfileOpen(false);
-          }}
+          onUpdated={onUserUpdated}
         />
       )}
 

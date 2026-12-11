@@ -154,9 +154,17 @@ export default function GamePage({ token }: GamePageProps) {
           if (classNames.length === 1) {
             setSelectedClass(classNames[0]);
           }
-          // 展示型游戏不需要选学生，加载完成后直接进入。
+          // 展示型游戏不需要选学生，加载完成后先申请访问凭证再直接进入。
           if (gameManifest.requiresRoster === false) {
-            setStarted(true);
+            const issued = await createPlayTicket(
+              token,
+              gameCode,
+              game.installedVersion
+            );
+            if (!cancelled) {
+              setPlayTicket(issued.ticket);
+              setStarted(true);
+            }
           }
         }
       } catch (err) {

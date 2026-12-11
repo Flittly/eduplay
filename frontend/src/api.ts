@@ -24,6 +24,61 @@ const CLOUD_BASE_URL = "/cloud-api/api/v1";
 
 /** JSON 接口的默认超时。后端卡死时不能让界面永远转圈。 */
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** 二进制文件下载超时（备份/插件包较大，放宽至 120 秒）。 */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+/** 健康检查超时。 */
+const HEALTH_TIMEOUT_MS = 5_000;
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** 注册本地登录态失效（401）全局回调。 */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function notifyUnauthorizedIfLocal(
+  baseUrl: string,
+  path: string,
+  options: RequestInit | undefined,
+  status: number
+): void {
+  if (status !== 401 || baseUrl !== BASE_URL || path.startsWith("/auth/login")) {
+    return;
+  }
+  const headers = options?.headers as Record<string, string> | undefined;
+  const hasAuth = Boolean(headers?.Authorization || headers?.authorization);
+  if (hasAuth) {
+    unauthorizedHandler?.();
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit | undefined,
+  timeoutMs: number | null
+): Promise<Response> {
+  const withTimeout = timeoutMs !== null && !options?.signal;
+  const controller = withTimeout ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs !== null
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller?.signal ?? options?.signal
+    });
+  } catch (err) {
+    if (controller?.signal.aborted) {
+      throw new ApiError("请求超时，请检查后端服务是否正常", 0);
+    }
+    throw err;
+  } finally {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  }
+}
 
 /**
  * 带 HTTP 状态码的接口错误。
@@ -48,42 +103,31 @@ async function request<T>(
   const isFormData = options?.body instanceof FormData;
   // 上传插件包这类 FormData 请求不设默认超时：学校机器上几十 MB 的包
   // 传几十秒很正常，超时重试反而会让老师以为安装失败。
-  const withTimeout = !isFormData && !options?.signal;
-  const controller = withTimeout ? new AbortController() : null;
-  const timer = controller
-    ? window.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
-    : null;
+  const timeoutMs = isFormData ? null : DEFAULT_TIMEOUT_MS;
 
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}${path}`, {
+  const response = await fetchWithTimeout(
+    `${baseUrl}${path}`,
+    {
       ...options,
-      signal: controller?.signal ?? options?.signal,
       headers: {
         ...(isFormData ? {} : { "Content-Type": "application/json" }),
         ...(options?.headers ?? {})
       }
-    });
-  } catch (err) {
-    if (controller?.signal.aborted) {
-      throw new ApiError("请求超时，请检查后端服务是否正常", 0);
-    }
-    throw err;
-  } finally {
-    if (timer !== null) {
-      window.clearTimeout(timer);
-    }
-  }
+    },
+    timeoutMs
+  );
 
   let body: ApiResponse<T>;
   try {
     body = (await response.json()) as ApiResponse<T>;
   } catch {
+    notifyUnauthorizedIfLocal(baseUrl, path, options, response.status);
     // 响应体为空或非 JSON：多为服务未启动、代理目标不可达
     throw new ApiError("服务无响应，请确认后端服务已启动", response.status);
   }
 
   if (!response.ok || !body.success) {
+    notifyUnauthorizedIfLocal(baseUrl, path, options, response.status);
     throw new ApiError(body.message || "请求失败", response.status);
   }
 
@@ -217,13 +261,20 @@ export async function exportStudentsFile(
   }
   const query = params.toString();
 
-  const response = await fetch(`${BASE_URL}/students/export${query ? `?${query}` : ""}`, {
+  const reqPath = `/students/export${query ? `?${query}` : ""}`;
+  const reqOptions: RequestInit = {
     headers: {
       Authorization: `Bearer ${token}`
     }
-  });
+  };
+  const response = await fetchWithTimeout(
+    `${BASE_URL}${reqPath}`,
+    reqOptions,
+    DOWNLOAD_TIMEOUT_MS
+  );
 
   if (!response.ok) {
+    notifyUnauthorizedIfLocal(BASE_URL, reqPath, reqOptions, response.status);
     let message = "导出失败";
     try {
       const body = (await response.json()) as ApiResponse<unknown>;
@@ -231,7 +282,7 @@ export async function exportStudentsFile(
     } catch {
       // 非 JSON 响应时使用默认错误提示
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   const blob = await response.blob();
@@ -263,13 +314,19 @@ async function downloadFromApi(
   filename: string,
   fallbackError: string
 ): Promise<void> {
-  const response = await fetch(`${BASE_URL}${path}`, {
+  const reqOptions: RequestInit = {
     headers: {
       Authorization: `Bearer ${token}`
     }
-  });
+  };
+  const response = await fetchWithTimeout(
+    `${BASE_URL}${path}`,
+    reqOptions,
+    DOWNLOAD_TIMEOUT_MS
+  );
 
   if (!response.ok) {
+    notifyUnauthorizedIfLocal(BASE_URL, path, reqOptions, response.status);
     let message = fallbackError;
     try {
       const body = (await response.json()) as ApiResponse<unknown>;
@@ -277,7 +334,7 @@ async function downloadFromApi(
     } catch {
       // 非 JSON 响应（例如反代返回的 HTML 错误页）时用默认提示
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   const blob = await response.blob();
@@ -545,16 +602,20 @@ export async function getInstalledManifest(
   token: string,
   gameCode: string
 ): Promise<GameManifest> {
-  const response = await fetch(
-    `${BASE_URL}/store/games/${encodeURIComponent(gameCode)}/manifest`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
+  const reqPath = `/store/games/${encodeURIComponent(gameCode)}/manifest`;
+  const reqOptions: RequestInit = {
+    headers: {
+      Authorization: `Bearer ${token}`
     }
+  };
+  const response = await fetchWithTimeout(
+    `${BASE_URL}${reqPath}`,
+    reqOptions,
+    DEFAULT_TIMEOUT_MS
   );
 
   if (!response.ok) {
+    notifyUnauthorizedIfLocal(BASE_URL, reqPath, reqOptions, response.status);
     let message = "读取游戏清单失败";
     try {
       const body = (await response.json()) as ApiResponse<unknown>;
@@ -562,7 +623,7 @@ export async function getInstalledManifest(
     } catch {
       // 非 JSON 响应时使用默认错误提示
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   return (await response.json()) as GameManifest;
@@ -700,13 +761,14 @@ export async function cloudDownloadPackage(
 }
 
 async function downloadCloudZip(token: string, path: string): Promise<Blob> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${CLOUD_BASE_URL}${path}`,
     {
       headers: {
         Authorization: `Bearer ${token}`
       }
-    }
+    },
+    DOWNLOAD_TIMEOUT_MS
   );
 
   if (!response.ok) {
@@ -717,7 +779,7 @@ async function downloadCloudZip(token: string, path: string): Promise<Blob> {
     } catch {
       // 非 JSON 响应时使用默认错误提示
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   return response.blob();
@@ -746,7 +808,11 @@ export function updatePluginInstallDir(
 
 export async function checkCloudHealth(): Promise<boolean> {
   try {
-    const response = await fetch(`${CLOUD_BASE_URL}/health`);
+    const response = await fetchWithTimeout(
+      `${CLOUD_BASE_URL}/health`,
+      undefined,
+      HEALTH_TIMEOUT_MS
+    );
     return response.ok;
   } catch {
     return false;

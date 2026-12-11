@@ -119,7 +119,7 @@ export default function RollCallPage({ token }: RollCallPageProps) {
         <div className="roll-actions">
           <button
             className="secondary"
-            disabled={pendingStudents.length === 0}
+            disabled={calledStudents.length === 0}
             onClick={() =>
               setPendingIds(new Set(students.map((student) => student.id)))
             }

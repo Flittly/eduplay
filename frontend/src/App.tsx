@@ -16,7 +16,8 @@ import ToolboxPage from "./pages/ToolboxPage";
 import ToolPluginPage from "./pages/ToolPluginPage";
 import SettingsPage from "./pages/SettingsPage";
 import { LanguageProvider } from "./i18n";
-import { ApiError, getCurrentUser, logout } from "./api";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { ApiError, getCurrentUser, logout, setUnauthorizedHandler } from "./api";
 import { syncPluginInstallations } from "./pluginUsage";
 import type { User } from "./types";
 
@@ -39,6 +40,16 @@ function readStoredToken(): string | null {
 export default function App() {
   const [user, setUser] = useState<User | null>(readStoredUser);
   const [token, setToken] = useState<string | null>(readStoredToken);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      setToken(null);
+      localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     if (!token) {
@@ -106,87 +117,149 @@ export default function App() {
     setUser(null);
   }
 
-  return (
-    <LanguageProvider>
-      <Routes>
-      <Route
-        path="/login"
-        element={
-          user ? (
-            <Navigate to="/" replace />
-          ) : (
-            <LoginPage onAuthenticated={handleAuthenticated} />
-          )
-        }
-      />
+  const isTeacher = user?.role === "TEACHER";
 
-      <Route
-        element={
-          user && token ? (
-            <AppLayout
-              user={user}
-              token={token}
-              onLogout={handleLogout}
-              onUserUpdated={setUser}
-            />
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      >
+  return (
+    <ErrorBoundary>
+      <LanguageProvider>
+        <Routes>
         <Route
-          path="/"
-          element={<DashboardPage token={token ?? ""} />}
-        />
-        <Route
-          path="/game/:gameCode"
-          element={<GamePage token={token ?? ""} />}
-        />
-        <Route
-          path="/store"
-          element={<StorePage token={token ?? ""} />}
-        />
-        <Route
-          path="/tools"
-          element={<ToolboxPage token={token ?? ""} />}
-        />
-        <Route
-          path="/tools/plugin/:toolCode"
-          element={<ToolPluginPage token={token ?? ""} userId={user?.id ?? 0} />}
-        />
-        <Route
-          path="/tools/roll-call"
-          element={<RollCallPage token={token ?? ""} />}
-        />
-        <Route
-          path="/tools/random-pick"
-          element={<RandomPickPage token={token ?? ""} />}
-        />
-        <Route
-          path="/tools/seating"
-          element={<SeatingPage token={token ?? ""} />}
-        />
-        <Route path="/tools/red-packet" element={<RedPacketPage />} />
-        <Route
-          path="/teacher/points"
-          element={<StudentPointsPage token={token ?? ""} />}
-        />
-        <Route
-          path="/teacher/students"
-          element={<StudentRosterPage token={token ?? ""} />}
-        />
-        <Route
-          path="/teacher/classes"
-          element={<ClassesPage token={token ?? ""} />}
-        />
-        <Route
-          path="/settings"
+          path="/login"
           element={
-            <SettingsPage token={token ?? ""} userRole={user?.role ?? ""} />
+            user ? (
+              <Navigate to="/" replace />
+            ) : (
+              <LoginPage onAuthenticated={handleAuthenticated} />
+            )
           }
         />
-      </Route>
-      </Routes>
-    </LanguageProvider>
+
+        <Route
+          element={
+            user && token ? (
+              <AppLayout
+                user={user}
+                token={token}
+                onLogout={handleLogout}
+                onUserUpdated={setUser}
+              />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        >
+          <Route
+            path="/"
+            element={<DashboardPage token={token ?? ""} />}
+          />
+          <Route
+            path="/game/:gameCode"
+            element={<GamePage token={token ?? ""} />}
+          />
+          <Route
+            path="/store"
+            element={<StorePage token={token ?? ""} />}
+          />
+          <Route
+            path="/tools"
+            element={
+              isTeacher ? (
+                <ToolboxPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/tools/plugin/:toolCode"
+            element={
+              isTeacher ? (
+                <ToolPluginPage token={token ?? ""} userId={user?.id ?? 0} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/tools/roll-call"
+            element={
+              isTeacher ? (
+                <RollCallPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/tools/random-pick"
+            element={
+              isTeacher ? (
+                <RandomPickPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/tools/seating"
+            element={
+              isTeacher ? (
+                <SeatingPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/tools/red-packet"
+            element={
+              isTeacher ? <RedPacketPage /> : <Navigate to="/" replace />
+            }
+          />
+          <Route
+            path="/teacher/points"
+            element={
+              isTeacher ? (
+                <StudentPointsPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/teacher/students"
+            element={
+              isTeacher ? (
+                <StudentRosterPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/teacher/classes"
+            element={
+              isTeacher ? (
+                <ClassesPage token={token ?? ""} />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <SettingsPage token={token ?? ""} userRole={user?.role ?? ""} />
+            }
+          />
+        </Route>
+
+        <Route
+          path="*"
+          element={<Navigate to={user ? "/" : "/login"} replace />}
+        />
+        </Routes>
+      </LanguageProvider>
+    </ErrorBoundary>
   );
 }
