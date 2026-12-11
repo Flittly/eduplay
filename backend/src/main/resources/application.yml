@@ -3,6 +3,8 @@ spring:
     default: local
   application:
     name: eduplay-backend
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
   jpa:
     open-in-view: false
     properties:
@@ -29,6 +31,7 @@ spring:
 
 server:
   port: 7070
+  shutdown: graceful
   # ⚠ 只监听回环地址。不写这一行时 Tomcat 默认绑 0.0.0.0：
   # 同一个局域网（学校的教室网络）里任何一台机器都能打开 http://老师机IP:7070，
   # 进而触达管理端。本平台是纯本机应用，没有任何"家里另一台设备要访问"的场景；

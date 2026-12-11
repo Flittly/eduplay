@@ -75,7 +75,8 @@ public class AuthFilter extends OncePerRequestFilter {
             "/api/v1/admin/logout",
             "/api/v1/students/import/template",
             "/api/v1/store/games/*/cover",
-            "/api/v1/plugin/**"
+            "/api/v1/plugin/**",
+            "/api/v1/internal/shutdown"
     );
 
     private final AuthService authService;

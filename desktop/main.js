@@ -1,7 +1,10 @@
 const { app, BrowserWindow, dialog, Menu, session, Tray, Menu: MenuBuilder, ipcMain, screen, nativeImage } = require("electron");
 const { spawn } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 
 // ── 便携模式（U 盘运行）───────────────────────────────────────────────
@@ -137,6 +140,10 @@ if (fs.existsSync(path.join(exeDir, "portable.txt"))) {
 }
 
 let backendProcess = null;
+let backendShutdownToken = null;
+let intentionalBackendStop = false;
+let windowCreating = false;
+let gracefulQuitting = false;
 let mainWindow = null;
 let ballWindow = null;
 let tray = null;
@@ -494,20 +501,240 @@ async function resolveStablePort() {
   return { port: fresh, drifted: candidates.length > 0 };
 }
 
+/**
+ * 后端日志轮转。
+ *
+ * backend.log 原先用 flags:"w" 打开，等于每次启动都把这台机器上「上一次的故障
+ * 现场」清掉 —— 老师报「昨天点上报错了」，你重启一次取证，日志已经变成这次正常
+ * 启动的内容了。这是单机软件最亏的一类问题：证据只活一次。
+ *
+ * 但也不能无脑改成 flags:"a"：这里没有日志收集器，无限增长的文件迟早吃满 C 盘。
+ * 所以按「启动一次轮一份」做：backend.log 只装本次运行，历史留在 .1 /.2 /.3。
+ *
+ * Windows 下如果旧日志的句柄还被残留进程占着，rename 会抛 EPERM/EBUSY。
+ * 这时退回带时间戳的新文件名 —— 绝不能因为「日志归档失败」让程序起不来。
+ *
+ * @returns {string} 本次实际使用的日志文件路径
+ */
+const BACKEND_LOG_HISTORY = 3;
+
+function rotateBackendLog(logPath) {
+  try {
+    fs.rmSync(`${logPath}.${BACKEND_LOG_HISTORY}`, { force: true });
+  } catch {
+    // 最老那份删不掉就让它留着，不影响其余轮转
+  }
+  for (let i = BACKEND_LOG_HISTORY - 1; i >= 1; i -= 1) {
+    const from = `${logPath}.${i}`;
+    if (!fs.existsSync(from)) {
+      continue;
+    }
+    try {
+      fs.renameSync(from, `${logPath}.${i + 1}`);
+    } catch {
+      // 某一份挪不动就跳过，继续处理更早的
+    }
+  }
+  if (!fs.existsSync(logPath)) {
+    return logPath;
+  }
+  try {
+    fs.renameSync(logPath, `${logPath}.1`);
+    return logPath;
+  } catch {
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, "-")
+      .slice(0, 19);
+    const fallback = logPath.replace(/\.log$/, `-${stamp}.log`);
+    try {
+      fs.rmSync(fallback, { force: true });
+    } catch {
+      // 同名文件残留就覆盖，覆盖不了也有 createWriteStream 兜底
+    }
+    return fallback;
+  }
+}
+
+/**
+ * 每次启动在日志首行写一段「环境快照」。
+ *
+ * 售后场景里最耗时间的从来不是修 bug，而是问清楚：装的哪个版本、用的哪个端口、
+ * 数据在哪个目录、JVM 参数是不是被改过、系统是 32 位还是 64 位。
+ * 这些信息全部落在日志第一屏，老师截图发过来，一次就能问完。
+ */
+function bootBanner(port, dataDir, logPath, jvmArgs, jar) {
+  const sep = "=".repeat(72);
+  return (
+    [
+      "",
+      sep,
+      `EduPlay ${app.getVersion()} | port=${port} | Electron ${process.versions.electron} | Node ${process.versions.node}`,
+      `OS: ${process.platform} ${process.arch} ${os.release()}`,
+      `dataDir: ${dataDir}`,
+      `logFile: ${logPath}`,
+      `jar: ${jar}`,
+      `jvmArgs: ${jvmArgs.length > 0 ? jvmArgs.join(" ") : "(JVM 默认)"}`,
+      `startedAt: ${new Date().toISOString()}`,
+      sep,
+      ""
+    ].join("\n") + "\n"
+  );
+}
+
+/**
+ * 每日自动备份数据库。
+ *
+ * 位置刻意放在 startBackend 里、spawn 之前：Spring 启动过程中会跑 Flyway 迁移，
+ * 而迁移失败或迁移本身写坏数据时，唯一的退路就是「迁移前那份文件」。放到启动
+ * 成功之后再备份，等于主动放弃这段保护窗口。
+ *
+ * 一个自然日只复制一次（512 KB 量级，一学期也就几 MB），保留最近 7 份。
+ *
+ * ⚠ 已知局限：这是文件级复制，不是 H2 的事务快照。正常退出后 mv.db 是一致的；
+ * 上一次若是崩溃/被强杀，复制到的可能是不完整状态。可接受的理由是：①只在每日
+ * 第一份时做，前一天那份通常完好；②备份失败绝不影响启动。要做到严格一致只能走
+ * H2 的 BACKUP TO，但那必须在数据库可用之后，反而错过了「迁移前」这个时间点。
+ */
+const BACKUP_KEEP = 7;
+
+function backupDatabase(dataDir) {
+  const dbFile = path.join(dataDir, "data", "eduplay.mv.db");
+  const backupsDir = path.join(dataDir, "backups");
+
+  let size = 0;
+  try {
+    size = fs.statSync(dbFile).size;
+  } catch {
+    return null; // 全新安装：还没有数据库，不需要备份
+  }
+  if (size <= 0) {
+    return null;
+  }
+
+  const now = new Date();
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0")
+  ].join("-");
+  const target = path.join(backupsDir, `eduplay-${stamp}.mv.db`);
+
+  try {
+    fs.mkdirSync(backupsDir, { recursive: true });
+    if (!fs.existsSync(target)) {
+      fs.copyFileSync(dbFile, target);
+    }
+    pruneBackups(backupsDir);
+    return target;
+  } catch (err) {
+    console.warn("数据库自动备份失败（不影响启动）：", err.message);
+    return null;
+  }
+}
+
+/** 只保留最近 BACKUP_KEEP 份；文件名是 YYYY-MM-DD，字典序即时间序。 */
+function pruneBackups(backupsDir) {
+  let names;
+  try {
+    names = fs.readdirSync(backupsDir);
+  } catch {
+    return;
+  }
+  const files = names
+    .filter((name) => /^eduplay-\d{4}-\d{2}-\d{2}\.mv\.db$/.test(name))
+    .sort();
+  const extra = files.length - BACKUP_KEEP;
+  for (let i = 0; i < extra; i += 1) {
+    try {
+      fs.rmSync(path.join(backupsDir, files[i]), { force: true });
+    } catch {
+      // 删不掉就多留一份，不影响正确性
+    }
+  }
+}
+
+/**
+ * 列出可用备份（新 → 旧）。启动失败时用它决定要不要提供恢复入口。
+ */
+function listBackups(dataDir) {
+  const backupsDir = path.join(dataDir, "backups");
+  try {
+    return fs
+      .readdirSync(backupsDir)
+      .filter((name) => /^eduplay-\d{4}-\d{2}-\d{2}\.mv\.db$/.test(name))
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
 async function waitForBackend(url, timeoutMs = 120000, logPath = "") {
   const startedAt = Date.now();
+  let databaseDownStreak = 0;
   while (Date.now() - startedAt < timeoutMs) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
       if (response.ok) {
         return;
       }
-    } catch {
-      // backend 尚未就绪，继续等待
+      // 503 = Tomcat 起来了，但健康探针里的 select 1 失败（见 HealthController）。
+      // 数据库不会自己恢复，继续轮询只会让用户对着启动页干等两分钟，
+      // 所以这里立刻失败，交给上层去弹「用备份恢复」的对话框。
+      // 连续两次才判定：单次抖动（比如连接池正在初始化）不该被当成数据库损坏。
+      if (response.status === 503) {
+        databaseDownStreak += 1;
+        if (databaseDownStreak >= 2) {
+          const err = new Error(
+            "本地数据库无法打开：服务已经启动，但数据库检查失败，数据文件可能已损坏或被占用。"
+          );
+          err.code = "DB_UNAVAILABLE";
+          err.logPath = logPath;
+          throw err;
+        }
+      } else {
+        databaseDownStreak = 0;
+      }
+    } catch (err) {
+      if (err && err.code === "DB_UNAVAILABLE") {
+        throw err;
+      }
+      // backend 尚未就绪 / 本次探测超时，继续等待
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // 轮询间隔 300ms 意味着「后端其实早 0.3 秒就好了」是常态；
+    // 本地回环连接被拒是立刻返回的，100ms 一次的开销可以忽略。
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`本地后端启动超时。请打开日志查看原因：${logPath}`);
+}
+
+/**
+ * 从日志尾部粗判「这次启动失败是不是数据库的锅」。
+ *
+ * 需要这个判断是因为两条失败路径长得完全不一样：
+ *   · 数据库文件损坏 → Flyway / Hibernate 在启动期抛异常 → **进程直接退出**，
+ *     既没有 503 也没有超时，走的是 exit 事件；
+ *   · 数据库被别的进程锁住 → Tomcat 起来了，健康探针返回 503。
+ * 只有前者需要提供「用备份恢复」，而端口冲突、jar 缺失也会让进程退出 ——
+ * 那些情况给备份毫无用处，只会让用户做一次无意义的操作。
+ */
+function looksLikeDatabaseFailure(logPath) {
+  try {
+    const size = fs.statSync(logPath).size;
+    const from = Math.max(0, size - 64 * 1024);
+    const buffer = Buffer.alloc(size - from);
+    const fd = fs.openSync(logPath, "r");
+    try {
+      fs.readSync(fd, buffer, 0, buffer.length, from);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return /org\.h2|JdbcSQL|FlywayException|Migration.*(fail|error)|Unable to open|corrupt|Database may be already in use/i
+      .test(buffer.toString("utf8"));
+  } catch {
+    return false;
+  }
 }
 
 async function startBackend(port) {
@@ -522,16 +749,51 @@ async function startBackend(port) {
   const dataDir = resolveDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
 
-  const logPath = path.join(dataDir, "backend.log");
+  const jvmArgs = resolveJvmArgs();
+
+  // ① 日志：先把上一次的现场归档，再开新文件（见 rotateBackendLog）。
+  const logPath = rotateBackendLog(path.join(dataDir, "backend.log"));
   const logStream = fs.createWriteStream(logPath, { flags: "w" });
+  logStream.write(bootBanner(port, dataDir, logPath, jvmArgs, jar));
+
+  // ② 备份：必须早于 spawn —— Flyway 迁移是在 Spring 启动过程里跑的，
+  //    等启动成功再备份就已经错过了「迁移前」这个唯一的退路。
+  const backupPath = backupDatabase(dataDir);
+  if (backupPath) {
+    logStream.write(`dailyBackup: ${backupPath}\n`);
+  }
+
+  // 清理异常断电/强杀后可能残留的 H2 锁文件（仅在无活跃后端时）
+  const staleLock = path.join(dataDir, "data", "eduplay.lock.db");
+  if (!backendProcess && fs.existsSync(staleLock)) {
+    try {
+      fs.rmSync(staleLock, { force: true });
+      logStream.write(`cleanedStaleLock: ${staleLock}\n`);
+    } catch {
+      // 若仍被其他进程占用则交给 H2 正常报错
+    }
+  }
+
+  backendShutdownToken = crypto.randomBytes(16).toString("hex");
+  intentionalBackendStop = false;
 
   backendProcess = spawn(
     java,
-    [...resolveJvmArgs(), "-jar", jar, `--server.port=${port}`],
+    [
+      ...jvmArgs,
+      "-jar",
+      jar,
+      `--server.port=${port}`,
+      `--eduplay.shutdown-token=${backendShutdownToken}`,
+      `--eduplay.parent-pid=${process.pid}`
+    ],
     {
       cwd: dataDir,
       env: {
         ...process.env,
+        // 数据目录交给后端：导出全量数据、生成诊断包都要读同一批文件
+        // （数据库、backend.log、backups）。让后端自己猜路径只会猜错。
+        EDUPLAY_DATA_DIR: dataDir,
         EDUPLAY_PLUGIN_PACKAGE_DIR: path.join(dataDir, "plugins", "packages"),
         EDUPLAY_PLUGIN_INSTALL_DIR: path.join(dataDir, "plugins", "installed")
       },
@@ -540,13 +802,21 @@ async function startBackend(port) {
     }
   );
 
-  if (app.isPackaged) {
-    backendProcess.stdout?.pipe(logStream);
-    backendProcess.stderr?.pipe(logStream);
-  } else {
-    backendProcess.stdout?.pipe(process.stdout);
-    backendProcess.stderr?.pipe(process.stderr);
-  }
+  // 后端输出**永远**写进 backend.log，开发态额外转发到终端。
+  //
+  // 原来分成两支：打包后 pipe 到文件、开发态只 pipe 到终端。结果开发态的
+  // backend.log 里只有启动横幅，Java 的异常堆栈一行都进不去 —— 而
+  // looksLikeDatabaseFailure() 正是靠读这个文件判断「数据库坏了没有」，
+  // 于是开发态永远判不出来，恢复流程形同虚设（这个坑是实测时才暴露的）。
+  // 用 data 事件而不是 pipe，才能在保留终端可见性的同时保证文件里有完整现场。
+  const tee = (chunk, terminal) => {
+    logStream.write(chunk);
+    if (terminal) {
+      terminal.write(chunk);
+    }
+  };
+  backendProcess.stdout?.on("data", (chunk) => tee(chunk, app.isPackaged ? null : process.stdout));
+  backendProcess.stderr?.on("data", (chunk) => tee(chunk, app.isPackaged ? null : process.stderr));
 
   backendProcess.on("error", (err) => {
     logStream.end();
@@ -557,9 +827,18 @@ async function startBackend(port) {
     app.quit();
   });
 
+  // 启动期退出的判定：进程能不能起来是「等健康检查」和「等进程退出」两件事的竞赛。
+  // 数据库损坏时 Spring 起不到 Tomcat，进程直接退出，只等健康检查会一路挂到超时。
+  let startupDone = false;
+  let rejectOnExit = null;
+
   backendProcess.on("exit", (code) => {
     backendProcess = null;
     logStream.end();
+    if (!startupDone || intentionalBackendStop || app.isQuitting) {
+      // 启动失败交给下面 race 出来的 Promise，主动退出/正常关闭不弹误报框。
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       dialog.showErrorBox(
         "EduPlay 本地服务已退出",
@@ -569,7 +848,37 @@ async function startBackend(port) {
     }
   });
 
-  await waitForBackend(`http://127.0.0.1:${port}/api/v1/health`, 120000, logPath);
+  const exitedDuringStartup = new Promise((_, reject) => {
+    rejectOnExit = (code) => {
+      const databaseCaused = looksLikeDatabaseFailure(logPath);
+      const err = new Error(
+        databaseCaused
+          ? "本地数据库无法打开：后端在启动过程中退出，数据文件可能已损坏。"
+          : `本地后端启动失败并退出（代码：${code ?? "未知"}）。`
+      );
+      err.code = databaseCaused ? "DB_UNAVAILABLE" : "BACKEND_EXITED";
+      err.logPath = logPath;
+      reject(err);
+    };
+    backendProcess.once("exit", rejectOnExit);
+  });
+
+  try {
+    await Promise.race([
+      waitForBackend(`http://127.0.0.1:${port}/api/v1/health`, 120000, logPath),
+      exitedDuringStartup
+    ]);
+    startupDone = true;
+  } catch (err) {
+    startupDone = true;
+    throw err;
+  } finally {
+    // race 结束后把临时监听摘掉：启动成功的场景下它已经没有意义，
+    // 留着只会在每次正常退出时多跑一次 looksLikeDatabaseFailure。
+    if (rejectOnExit && backendProcess) {
+      backendProcess.removeListener("exit", rejectOnExit);
+    }
+  }
 }
 
 /**
@@ -886,11 +1195,121 @@ const SPLASH_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+/**
+ * 数据库打不开时的「最后一根稻草」。
+ *
+ * 单机软件最坏的用户体验不是报错，而是报错之后什么都没有 —— 老师拿着一个
+ * 「数据库无法打开」的对话框，唯一能做的动作是重装，而重装会连带把一学期的
+ * 学生和积分一起清掉。所以只要每日备份还在，就要把「回到昨天」变成点一下
+ * 就能完成的事。
+ *
+ * 恢复本身要当手术做：
+ *   ① 先确认后端进程真的死了（否则文件句柄还占着，复制会失败）
+ *   ② 坏掉的库改名保存，绝不直接删除 —— 万一哪天还能捞回来
+ *   ③ 顺手清 .lock.db / .trace.db，那是崩溃残留，会让 H2 以为库仍被占用
+ *   ④ 重启必须复用同一个端口：端口变了 origin 就变，localStorage 全隔离，
+ *      用户会以为"设置和登录都被重置了"
+ */
+async function offerDatabaseRestore(err) {
+  if (!err || err.code !== "DB_UNAVAILABLE") {
+    return false;
+  }
+  const dataDir = resolveDataDir();
+  const backups = listBackups(dataDir);
+  if (backups.length === 0) {
+    return false;
+  }
+
+  const newest = backups[0];
+  const backupDay = newest.replace(/^eduplay-/, "").replace(/\.mv\.db$/, "");
+  const options = {
+    type: "warning",
+    title: "本地数据库无法打开",
+    message: "数据库文件打不开，EduPlay 现在无法使用。",
+    detail:
+      `可以尝试用 ${backupDay} 的自动备份恢复，回到那一天的班级、学生和积分` +
+      `（这一天之后新增的内容会丢失）。\n\n` +
+      `当前损坏的文件不会被删除，只会改名留在原处。`,
+    buttons: ["用备份恢复", "退出"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  };
+  // ⚠ 必须绑父窗口。不传 parent 时 Windows 上这个「模态」对话框并不会真正阻塞，
+  // 而是立刻返回 defaultId —— 实测结果就是：没人点按钮，程序自己选了「用备份恢复」
+  // 并把数据回滚了。用户连「退出」的机会都没有，这是会直接丢数据的缺陷。
+  const choice =
+    mainWindow && !mainWindow.isDestroyed()
+      ? dialog.showMessageBoxSync(mainWindow, options)
+      : dialog.showMessageBoxSync(options);
+  if (choice !== 0) {
+    return false;
+  }
+
+  await stopBackendGracefully();
+  if (currentPort) {
+    await waitForPortFree(currentPort);
+  }
+
+  const dbBase = path.join(dataDir, "data", "eduplay");
+  const dbFile = `${dbBase}.mv.db`;
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[:.]/g, "-")
+    .slice(0, 19);
+  try {
+    if (fs.existsSync(dbFile)) {
+      fs.renameSync(dbFile, `${dbFile}.corrupt-${stamp}`);
+    }
+    for (const suffix of [".lock.db", ".trace.db"]) {
+      try {
+        fs.rmSync(`${dbBase}${suffix}`, { force: true });
+      } catch {
+        // 删不掉也无妨，H2 会自行重建
+      }
+    }
+    fs.copyFileSync(path.join(dataDir, "backups", newest), dbFile);
+    return true;
+  } catch (copyErr) {
+    dialog.showErrorBox(
+      "恢复失败",
+      `无法把备份写回数据库：${copyErr.message}\n\n` +
+        `可以手动把下面这个文件复制到 ${dbFile} 后再启动：\n` +
+        path.join(dataDir, "backups", newest)
+    );
+    return false;
+  }
+}
+
+/** 等端口真正释放：后端被 kill 到端口可用之间有几百毫秒空窗，抢跑会绑不上。 */
+async function waitForPortFree(port, timeoutMs = 8000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if ((await probePort(port)) !== null) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
+}
+
 async function createWindow() {
+  if (windowCreating) {
+    return;
+  }
+  windowCreating = true;
+  try {
+    await createWindowInner();
+  } finally {
+    windowCreating = false;
+  }
+}
+
+async function createWindowInner() {
   Menu.setApplicationMenu(null);
 
   // ① 窗口先行：立刻加载内联启动页，双击约 1 秒内就有可见反馈，
-  //    而不是等后端健康检查通过才见到界面（那要 8 秒起步，U 盘机更久）。
+  //    而不是等后端健康检查通过才见到界面（那要 6 秒起步，U 盘机更久）。
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -930,14 +1349,44 @@ async function createWindow() {
   registerKeyboardShortcuts(mainWindow);
   registerRecoveryHandlers(mainWindow);
 
-  await mainWindow.loadURL(
-    `data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`
+  // ② 幕后起后端：与启动页的渲染**并行**，不再串行等待。
+  //    实测这段重叠只有 0.1 秒左右（启动页是内联 data: URL，渲染进程在建窗时
+  //    就已经拉起来了），收益不大，但没有任何额外代价：端口探测与进程创建都
+  //    不依赖窗口，失败也仍走下面的统一弹窗。
+  const alreadyRunning = Boolean(
+    backendProcess && backendProcess.exitCode === null && currentPort
   );
+  const booting = alreadyRunning
+    ? Promise.resolve(currentPort)
+    : (async () => {
+        const { port } = await resolveStablePort();
+        currentPort = port;
+        await startBackend(port);
+        return port;
+      })();
+  // 立刻挂一个空的 catch，避免「splash 加载失败」时先冒出 unhandledRejection；
+  // 真正的启动失败仍由下面的 await 抛出，走统一的错误弹窗。
+  booting.catch(() => {});
 
-  // ② 幕后起后端：端口稳定策略与超时逻辑原样不动。
-  const { port } = await resolveStablePort();
-  currentPort = port;
-  await startBackend(port);
+  if (!alreadyRunning) {
+    await mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`
+    );
+  }
+
+  let port;
+  try {
+    port = await booting;
+  } catch (err) {
+    // 数据库坏掉时给一次「用备份回到昨天」的机会，再决定是否终止启动。
+    // 恢复后复用同一个端口重启 —— 换端口等于换 origin，本地存储会全隔离。
+    const restored = await offerDatabaseRestore(err);
+    if (!restored) {
+      throw err;
+    }
+    await startBackend(currentPort);
+    port = currentPort;
+  }
 
   // ③ 后端就绪，切到真实页面。
   appUrl = `http://127.0.0.1:${port}/`;
@@ -945,18 +1394,72 @@ async function createWindow() {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
-    // 不再在这里无条件 stopBackend：球模式下主窗销毁时后端仍要为球服务。
-    // 真正的后端清理统一走 before-quit。仅当球模式未开启时，主窗关闭才意味着退出。
-    if (!ballModeEnabled()) {
-      stopBackend();
-    }
+    // 后端优雅退出统一由 before-quit 里的 stopBackendGracefully 负责，
+    // 不在此处提前硬杀，确保 H2 MVStore 有机会正常落盘。
   });
 }
 
 function stopBackend() {
+  intentionalBackendStop = true;
   if (backendProcess && !backendProcess.killed) {
     try {
       backendProcess.kill();
+    } catch {
+      // ignore
+    }
+  }
+  backendProcess = null;
+}
+
+/**
+ * 优雅停止后端：优先通知 Spring Boot 执行 graceful shutdown，让 H2 MVStore 完整落盘；
+ * 超过 timeoutMs 仍未退出时再兜底强杀，避免拖慢退出。
+ */
+async function stopBackendGracefully(timeoutMs = 4000) {
+  intentionalBackendStop = true;
+  const proc = backendProcess;
+  if (!proc || proc.killed || proc.exitCode !== null) {
+    backendProcess = null;
+    return;
+  }
+
+  const exited = new Promise((resolve) => {
+    proc.once("exit", () => resolve(true));
+  });
+
+  if (currentPort && backendShutdownToken) {
+    await new Promise((resolve) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: currentPort,
+          path: "/api/v1/internal/shutdown",
+          method: "POST",
+          headers: {
+            "X-EduPlay-Shutdown-Token": backendShutdownToken,
+            "Content-Length": 0
+          },
+          timeout: 1500
+        },
+        (res) => {
+          res.resume();
+          resolve();
+        }
+      );
+      req.on("error", () => resolve());
+      req.on("timeout", () => {
+        req.destroy();
+        resolve();
+      });
+      req.end();
+    });
+  }
+
+  const timer = new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs));
+  const clean = await Promise.race([exited, timer]);
+  if (!clean && proc.exitCode === null && !proc.killed) {
+    try {
+      proc.kill();
     } catch {
       // ignore
     }
@@ -1214,9 +1717,14 @@ function hideBall() {
 }
 
 function expandFromBall() {
+  if (windowCreating) {
+    return;
+  }
   if (!mainWindow || mainWindow.isDestroyed()) {
-    // 主窗已被销毁（低内存模式将来可能走到这里）：重建并加载首页
-    createWindow();
+    // 主窗已被销毁（低内存模式或重建）：若后端仍在运行则只重建窗口，不再重复起 java
+    createWindow().catch((err) => {
+      console.error("重建主窗口失败：", err);
+    });
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1232,7 +1740,7 @@ function collapseToBall() {
 }
 
 function quitCompletely() {
-  stopBackend();
+  app.isQuitting = true;
   app.quit();
 }
 
@@ -1331,43 +1839,43 @@ if (!gotSingleInstanceLock) {
   app.on("second-instance", () => {
     expandFromBall();
   });
+
+  app.whenReady().then(async () => {
+    // 丢掉上一次运行留下的 HTTP 缓存。
+    //
+    // 为什么必须做：后端新版本给 index.html 发了 no-cache（见
+    // StaticResourceCacheConfig），但**装在用户机器上的旧版本没有**——那份旧
+    // index.html 是按 Last-Modified 启发式缓存的，在它的新鲜期内不会回源校验，
+    // 于是升级后打开还是旧界面（旧名字、旧版本号），看起来像「没更新成功」。
+    // 缓存落在便携数据目录，动它不影响 localStorage（登录态/主题/语言）。
+    // 失败也不该拦住启动：清缓存顶多让本次首屏慢几十毫秒。
+    try {
+      await session.defaultSession.clearCache();
+    } catch (err) {
+      console.warn("清理 HTTP 缓存失败（忽略）：", err);
+    }
+
+    // 悬浮球：IPC 通道必须无条件注册 —— 设置页的开关在球模式未开启时也要
+    // 能读写配置（否则点「悬浮球常驻」会打到未注册的通道，报「操作失败」）。
+    registerBallIpc();
+
+    // 球模式已开启（上次留下的配置）才预建球窗口 + 托盘。
+    if (ballModeEnabled()) {
+      createBallWindow();
+      createTray();
+    }
+
+    try {
+      await createWindow();
+    } catch (err) {
+      dialog.showErrorBox(
+        "EduPlay 启动失败",
+        err instanceof Error ? err.message : String(err)
+      );
+      app.quit();
+    }
+  });
 }
-
-app.whenReady().then(async () => {
-  // 丢掉上一次运行留下的 HTTP 缓存。
-  //
-  // 为什么必须做：后端新版本给 index.html 发了 no-cache（见
-  // StaticResourceCacheConfig），但**装在用户机器上的旧版本没有**——那份旧
-  // index.html 是按 Last-Modified 启发式缓存的，在它的新鲜期内不会回源校验，
-  // 于是升级后打开还是旧界面（旧名字、旧版本号），看起来像「没更新成功」。
-  // 缓存落在便携数据目录，动它不影响 localStorage（登录态/主题/语言）。
-  // 失败也不该拦住启动：清缓存顶多让本次首屏慢几十毫秒。
-  try {
-    await session.defaultSession.clearCache();
-  } catch (err) {
-    console.warn("清理 HTTP 缓存失败（忽略）：", err);
-  }
-
-  // 悬浮球：IPC 通道必须无条件注册 —— 设置页的开关在球模式未开启时也要
-  // 能读写配置（否则点「悬浮球常驻」会打到未注册的通道，报「操作失败」）。
-  registerBallIpc();
-
-  // 球模式已开启（上次留下的配置）才预建球窗口 + 托盘。
-  if (ballModeEnabled()) {
-    createBallWindow();
-    createTray();
-  }
-
-  try {
-    await createWindow();
-  } catch (err) {
-    dialog.showErrorBox(
-      "EduPlay 启动失败",
-      err instanceof Error ? err.message : String(err)
-    );
-    app.quit();
-  }
-});
 
 app.on("window-all-closed", () => {
   // 球模式下，主窗与球都关了才退出；否则（球还在）继续驻留。
@@ -1377,7 +1885,14 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
   app.isQuitting = true;
-  stopBackend();
+  if (gracefulQuitting || !backendProcess) {
+    return;
+  }
+  event.preventDefault();
+  gracefulQuitting = true;
+  stopBackendGracefully().finally(() => {
+    app.exit(0);
+  });
 });
