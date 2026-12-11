@@ -35,21 +35,47 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PluginPlayTicketService {
 
     private static final Duration TTL = Duration.ofHours(8);
+    private static final Duration REUSE_MIN_REMAINING = Duration.ofHours(1);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private record Ticket(Long userId, String gameCode, String version, Instant expiresAt) {
     }
 
+    private record TicketScope(Long userId, String gameCode, String version) {
+    }
+
     private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
+    private final Map<TicketScope, String> activeByScope = new ConcurrentHashMap<>();
 
     public IssuedTicket issue(Long userId, String gameCode, String version) {
         purgeExpired();
+        Instant now = Instant.now();
+        TicketScope scope = new TicketScope(userId, gameCode, version);
+        // 同一用户/游戏/版本在有效期内复用同一票据，保证插件静态资源 URL 稳定，
+        // 使浏览器 Cache-Control: immutable 强缓存真正生效，二次打开实现秒开。
+        String existingToken = activeByScope.get(scope);
+        if (existingToken != null) {
+            Ticket existing = tickets.get(existingToken);
+            if (existing != null && existing.expiresAt().isAfter(now.plus(REUSE_MIN_REMAINING))) {
+                return new IssuedTicket(existingToken, existing.expiresAt().toString());
+            }
+        }
         byte[] raw = new byte[24];
         RANDOM.nextBytes(raw);
         String token = HexFormat.of().formatHex(raw);
-        Instant expiresAt = Instant.now().plus(TTL);
+        Instant expiresAt = now.plus(TTL);
         tickets.put(token, new Ticket(userId, gameCode, version, expiresAt));
+        activeByScope.put(scope, token);
         return new IssuedTicket(token, expiresAt.toString());
+    }
+
+    public void revoke(Long userId, String gameCode) {
+        tickets.entrySet().removeIf(entry -> {
+            Ticket t = entry.getValue();
+            return t.userId().equals(userId) && t.gameCode().equals(gameCode);
+        });
+        activeByScope.keySet().removeIf(scope ->
+                scope.userId().equals(userId) && scope.gameCode().equals(gameCode));
     }
 
     /**
@@ -81,6 +107,7 @@ public class PluginPlayTicketService {
     private void purgeExpired() {
         Instant now = Instant.now();
         tickets.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
+        activeByScope.entrySet().removeIf(entry -> !tickets.containsKey(entry.getValue()));
     }
 
     public record IssuedTicket(String ticket, String expiresAt) {

@@ -2,6 +2,8 @@ package com.eduplay;
 
 import com.eduplay.game.ActivationCode;
 import com.eduplay.game.ActivationCodeRepository;
+import com.eduplay.game.GamePackage;
+import com.eduplay.game.GamePackageRepository;
 import com.eduplay.game.GameProductRepository;
 import com.eduplay.game.UserEntitlement;
 import com.eduplay.game.UserEntitlementRepository;
@@ -41,6 +43,9 @@ class GameStoreIntegrationTests {
 
     @Autowired
     private GameProductRepository gameProductRepository;
+
+    @Autowired
+    private GamePackageRepository gamePackageRepository;
 
     /**
      * 已存在一条 **非 ACTIVE** 的权益记录时再次兑换，必须把它复用成 ACTIVE。
@@ -133,6 +138,19 @@ class GameStoreIntegrationTests {
                         .content("{\"code\":\"" + codeValue + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.gameCode").value("province_puzzle"));
+
+        var game = gameProductRepository.findByGameCode("province_puzzle").orElseThrow();
+        if (gamePackageRepository.findByGameIdAndVersion(game.getId(), "1.0.0").isEmpty()) {
+            GamePackage pkg = new GamePackage();
+            pkg.setGameId(game.getId());
+            pkg.setVersion("1.0.0");
+            pkg.setPackageName("province_puzzle-1.0.0.zip");
+            pkg.setStatus("PUBLISHED");
+            pkg.setCreatedAt(Instant.now());
+            gamePackageRepository.save(pkg);
+        }
+        game.setVersion("1.0.0");
+        gameProductRepository.save(game);
 
         mockMvc.perform(post("/api/v1/store/games/province_puzzle/install")
                         .header("Authorization", "Bearer " + token))

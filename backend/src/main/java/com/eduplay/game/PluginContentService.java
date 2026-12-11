@@ -141,6 +141,30 @@ public class PluginContentService {
         if (name.endsWith(".woff2")) {
             return "font/woff2";
         }
+        if (name.endsWith(".ttf")) {
+            return "font/ttf";
+        }
+        if (name.endsWith(".wasm")) {
+            return "application/wasm";
+        }
+        if (name.endsWith(".mp3")) {
+            return "audio/mpeg";
+        }
+        if (name.endsWith(".ogg")) {
+            return "audio/ogg";
+        }
+        if (name.endsWith(".wav")) {
+            return "audio/wav";
+        }
+        if (name.endsWith(".mp4")) {
+            return "video/mp4";
+        }
+        if (name.endsWith(".webm")) {
+            return "video/webm";
+        }
+        if (name.endsWith(".glb")) {
+            return "model/gltf-binary";
+        }
         return "application/octet-stream";
     }
 
