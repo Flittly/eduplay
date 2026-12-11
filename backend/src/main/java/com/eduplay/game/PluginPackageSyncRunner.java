@@ -43,6 +43,13 @@ public class PluginPackageSyncRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        // 放到后台守护线程异步执行，避免 U 盘/机械盘上扫描上百个插件包阻塞冷启动健康检查。
+        Thread syncThread = new Thread(this::syncPackages, "eduplay-package-sync");
+        syncThread.setDaemon(true);
+        syncThread.start();
+    }
+
+    private void syncPackages() {
         List<GamePackage> packages = packageRepository.findAll();
         int checked = 0;
         int skipped = 0;

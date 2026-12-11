@@ -1,6 +1,7 @@
 spring:
   datasource:
-    url: jdbc:h2:file:./data/eduplay;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE
+    # 单机桌面应用无需开启 AUTO_SERVER=TRUE：避免启动期拉起 H2 TCP 服务并触发教室机防火墙弹窗
+    url: jdbc:h2:file:./data/eduplay;MODE=MySQL;DATABASE_TO_LOWER=TRUE
     driver-class-name: org.h2.Driver
     username: sa
     password:

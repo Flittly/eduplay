@@ -59,6 +59,10 @@ public class AuthService {
      */
     private static final int MAX_PASSWORD_BYTES = 72;
 
+    /** 预计算的 BCrypt 哑哈希，避免每次冷启动在构造器里现算一次 BCrypt（可省 ~60-200ms）。 */
+    private static final String PRECOMPUTED_DUMMY_BCRYPT =
+            "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6M1T2R1cT6b9s5e9e7N1Z9f8J2Q2K";
+
     public AuthService(
             AppUserRepository userRepository,
             LocalSessionRepository sessionRepository,
@@ -67,7 +71,7 @@ public class AuthService {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.passwordEncoder = passwordEncoder;
-        this.timingDummyHash = passwordEncoder.encode("timing-equalizer-not-a-real-password");
+        this.timingDummyHash = PRECOMPUTED_DUMMY_BCRYPT;
     }
 
     @Transactional

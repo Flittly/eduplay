@@ -253,33 +253,48 @@ function resolveJava() {
  * 判定依据是 process.arch，而不是"打包时写下的标记"：同一个 main.js 要同时
  * 服务两种产物，运行时自己是什么架构，就用对应参数。
  */
-function resolveJvmArgs() {
-  // 启动期只编到 C1 为止（第 1 层），不进入 C2。
-  //
-  // 依据：后端进程是"双击打开 → 上一节课 → 关掉"的短生命周期，
-  // 方法调用次数远达不到分层编译给 C2 的升温门槛（数千至上万次），
-  // 启动期却要为每个一次性初始化方法付 C2 的编译与 profile 开销。
-  //
-  // 实测（真实库：114 学生 / 165 个游戏包，每配置 3 轮交错取中位数）：
-  //   默认分层编译      6.62s
-  //   TieredStopAtLevel=1  4.95s   （-1.67s，约 -25%）
-  // 运行期代价（同机实测，40 轮 p50）：
-  //   学生列表 4.2ms vs 5.1ms、Excel 导出 16.1ms vs 13.8ms
-  //   —— 方向不一致，差异落在测量噪声内。
-  //
-  // 该标志**不可动态修改**（jcmd VM.set_flag 会报 only 'writeable' flags can be set），
-  // 只能在启动时决定，所以留一个整体接管口：设置 EDUPLAY_JVM_ARGS 环境变量即可
-  // 完全替换下面这组参数（设为空字符串也能清空），需要 C2 时不必重新打包。
+function resolveJvmArgs(jarPath) {
   const override = process.env.EDUPLAY_JVM_ARGS;
   if (typeof override === "string") {
     return override.split(/\s+/).filter(Boolean);
   }
 
-  const startup = ["-XX:TieredStopAtLevel=1"];
+  const startup = [
+    "-XX:TieredStopAtLevel=1",
+    "-Dspring.jmx.enabled=false"
+  ];
+  // 若打包产物包含 AppCDS 共享类归档（application.jsa），自动挂载以加速冷启动
+  if (jarPath) {
+    const cdsFile = path.join(path.dirname(jarPath), "application.jsa");
+    if (fs.existsSync(cdsFile)) {
+      startup.push(`-XX:SharedArchiveFile=${cdsFile}`);
+    }
+  }
   if (process.arch === "ia32") {
     return ["-Xms64m", "-Xmx768m", "-server", ...startup];
   }
   return startup;
+}
+
+/** 构造传给本地 java.exe 的干净环境变量，过滤可能干扰 Spring Boot / JVM 的宿主变量。 */
+function buildBackendEnv(dataDir) {
+  const env = { ...process.env };
+  for (const key of [
+    "SERVER__PORT",
+    "SERVER__HOST",
+    "SERVER_PORT",
+    "SERVER_ADDRESS",
+    "SPRING_PROFILES_ACTIVE",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS"
+  ]) {
+    delete env[key];
+  }
+  env.EDUPLAY_DATA_DIR = dataDir;
+  env.EDUPLAY_PLUGIN_PACKAGE_DIR = path.join(dataDir, "plugins", "packages");
+  env.EDUPLAY_PLUGIN_INSTALL_DIR = path.join(dataDir, "plugins", "installed");
+  return env;
 }
 
 function resolveJar() {
@@ -749,7 +764,7 @@ async function startBackend(port) {
   const dataDir = resolveDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
 
-  const jvmArgs = resolveJvmArgs();
+  const jvmArgs = resolveJvmArgs(jar);
 
   // ① 日志：先把上一次的现场归档，再开新文件（见 rotateBackendLog）。
   const logPath = rotateBackendLog(path.join(dataDir, "backend.log"));
@@ -789,14 +804,7 @@ async function startBackend(port) {
     ],
     {
       cwd: dataDir,
-      env: {
-        ...process.env,
-        // 数据目录交给后端：导出全量数据、生成诊断包都要读同一批文件
-        // （数据库、backend.log、backups）。让后端自己猜路径只会猜错。
-        EDUPLAY_DATA_DIR: dataDir,
-        EDUPLAY_PLUGIN_PACKAGE_DIR: path.join(dataDir, "plugins", "packages"),
-        EDUPLAY_PLUGIN_INSTALL_DIR: path.join(dataDir, "plugins", "installed")
-      },
+      env: buildBackendEnv(dataDir),
       stdio: "pipe",
       windowsHide: true
     }
@@ -1841,32 +1849,38 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    // 丢掉上一次运行留下的 HTTP 缓存。
-    //
-    // 为什么必须做：后端新版本给 index.html 发了 no-cache（见
-    // StaticResourceCacheConfig），但**装在用户机器上的旧版本没有**——那份旧
-    // index.html 是按 Last-Modified 启发式缓存的，在它的新鲜期内不会回源校验，
-    // 于是升级后打开还是旧界面（旧名字、旧版本号），看起来像「没更新成功」。
-    // 缓存落在便携数据目录，动它不影响 localStorage（登录态/主题/语言）。
-    // 失败也不该拦住启动：清缓存顶多让本次首屏慢几十毫秒。
+    // 仅在版本号变化时清理 HTTP 缓存：
+    // 后端已给 index.html 配了 no-cache，日常同版本重启不再阻塞闪屏也不清空已缓存的游戏资源。
+    const dataDir = resolveDataDir();
+    const versionFile = path.join(dataDir, "last-cache-version.txt");
+    const currentVersion = app.getVersion();
+    let lastVersion = "";
     try {
-      await session.defaultSession.clearCache();
-    } catch (err) {
-      console.warn("清理 HTTP 缓存失败（忽略）：", err);
+      lastVersion = fs.readFileSync(versionFile, "utf8").trim();
+    } catch {
+      // 首次运行无记录
+    }
+    if (lastVersion !== currentVersion) {
+      try {
+        await session.defaultSession.clearCache();
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(versionFile, currentVersion, "utf8");
+      } catch (err) {
+        console.warn("清理 HTTP 缓存失败（忽略）：", err);
+      }
     }
 
     // 悬浮球：IPC 通道必须无条件注册 —— 设置页的开关在球模式未开启时也要
     // 能读写配置（否则点「悬浮球常驻」会打到未注册的通道，报「操作失败」）。
     registerBallIpc();
 
-    // 球模式已开启（上次留下的配置）才预建球窗口 + 托盘。
-    if (ballModeEnabled()) {
-      createBallWindow();
-      createTray();
-    }
-
     try {
       await createWindow();
+      // 延后创建悬浮球窗口与托盘，避免与主窗口闪屏及后端冷启动争抢 CPU/IO
+      if (ballModeEnabled()) {
+        if (!ballWindow || ballWindow.isDestroyed()) createBallWindow();
+        if (!tray) createTray();
+      }
     } catch (err) {
       dialog.showErrorBox(
         "EduPlay 启动失败",
