@@ -193,9 +193,10 @@ function useViewportSize(): Size {
  */
 export default function FloatingPick({ token }: FloatingPickProps) {
   const [open, setOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const root = useOverlayRoot();
   const modalOpen = useModalOpen();
-  const pick = useRandomPick(token);
+  const pick = useRandomPick(token, hasOpened);
   const viewport = useViewportSize();
 
   const dockRef = useRef<HTMLDivElement>(null);
@@ -395,7 +396,13 @@ export default function FloatingPick({ token }: FloatingPickProps) {
       suppressClickRef.current = false;
       return;
     }
-    setOpen((value) => !value);
+    setOpen((value) => {
+      const next = !value;
+      if (next) {
+        setHasOpened(true);
+      }
+      return next;
+    });
   }
 
   // 有弹窗打开时整体让位。组件本身不卸载，点名进度原样保留。

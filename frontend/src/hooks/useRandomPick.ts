@@ -35,7 +35,10 @@ export interface RandomPickApi {
  * 两个界面**各自持有一份状态**（一份是备课用的，一份是课上即时用的），
  * 共享的只是这段逻辑 —— 以后改抽取规则（比如排除已答对的人）只需改这一处。
  */
-export function useRandomPick(token: string): RandomPickApi {
+export function useRandomPick(
+  token: string,
+  enabled: boolean = true
+): RandomPickApi {
   const [students, setStudents] = useState<Student[]>([]);
   const [classList, setClassList] = useState<string[]>([]);
   const [selectedClass, setSelectedClass] = useState("ALL");
@@ -76,6 +79,38 @@ export function useRandomPick(token: string): RandomPickApi {
    * 加了第二类之后就必须拆开，否则换个名单就把课堂进度清了。
    */
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    let cancelled = false;
+
+    async function loadClasses() {
+      try {
+        const classes = await listStudentClasses(token);
+        if (!cancelled) {
+          setClassList(classes);
+          // 当前选中的班级可能刚在别处被删掉 ⇒ 退回「全部班级」。
+          setSelectedClass((previous) =>
+            previous !== "ALL" && !classes.includes(previous) ? "ALL" : previous
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setClassList([]);
+        }
+      }
+    }
+
+    void loadClasses();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, rosterVersion, enabled]);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     let cancelled = false;
 
     async function load() {
@@ -106,32 +141,12 @@ export function useRandomPick(token: string): RandomPickApi {
       }
     }
 
-    async function loadClasses() {
-      try {
-        const classes = await listStudentClasses(token);
-        if (!cancelled) {
-          setClassList(classes);
-          // 当前选中的班级可能刚在别处被删掉 ⇒ 退回「全部班级」。
-          // 否则浮窗会停在一个已经不存在的班级上，名单永远是空的，而且没人知道为什么。
-          // （与 `StudentRosterPage.reloadClasses` 的兜底保持一致。）
-          setSelectedClass((previous) =>
-            previous !== "ALL" && !classes.includes(previous) ? "ALL" : previous
-          );
-        }
-      } catch {
-        if (!cancelled) {
-          setClassList([]);
-        }
-      }
-    }
-
-    void loadClasses();
     void load();
 
     return () => {
       cancelled = true;
     };
-  }, [token, selectedClass, rosterVersion]);
+  }, [token, selectedClass, rosterVersion, enabled]);
 
   /**
    * 换班级、以及组件卸载（关掉浮窗、离开页面）时，把还没跑完的滚动停掉。

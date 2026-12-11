@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   adjustStudentPoints,
@@ -213,6 +213,9 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
 
   useEffect(() => {
     void reloadClasses();
+  }, [token]);
+
+  useEffect(() => {
     void reload();
   }, [token, keyword, selectedClass]);
 
@@ -298,10 +301,12 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
     }
   }
 
-  const sortedStudents = [...students];
-  if (sortKey) {
+  const sortedStudents = useMemo(() => {
+    if (!sortKey) {
+      return students;
+    }
     const direction = sortDirection === "asc" ? 1 : -1;
-    sortedStudents.sort((a, b) => {
+    return [...students].sort((a, b) => {
       if (sortKey === "totalPoints") {
         return (a.totalPoints - b.totalPoints) * direction;
       }
@@ -314,7 +319,7 @@ export default function StudentPointsPage({ token }: StudentPointsPageProps) {
         }) * direction
       );
     });
-  }
+  }, [students, sortKey, sortDirection]);
 
   function sortIndicator(key: SortKey) {
     if (sortKey !== key) {

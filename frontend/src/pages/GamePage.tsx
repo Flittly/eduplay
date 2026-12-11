@@ -134,17 +134,17 @@ export default function GamePage({ token }: GamePageProps) {
       setLoading(true);
       setError("");
       try {
-        const installedGames = await listInstalledGames(token);
+        const [installedGames, classNames, studentList] = await Promise.all([
+          listInstalledGames(token),
+          listStudentClasses(token),
+          listStudents(token)
+        ]);
         const game = installedGames.find((item) => item.gameCode === gameCode);
         if (!game) {
           throw new Error("该游戏尚未安装，请先到商城安装");
         }
 
         const gameManifest = await getInstalledManifest(token, gameCode);
-        const [classNames, studentList] = await Promise.all([
-          listStudentClasses(token),
-          listStudents(token)
-        ]);
 
         if (!cancelled) {
           setInstalledGame(game);
@@ -184,12 +184,15 @@ export default function GamePage({ token }: GamePageProps) {
     };
   }, [gameCode, token]);
 
+  const selectedStudentIdSet = useMemo(
+    () => new Set(selectedStudentIds),
+    [selectedStudentIds]
+  );
+
   const selectedStudents = useMemo(
     () =>
-      students.filter((student) =>
-        selectedStudentIds.includes(student.id)
-      ),
-    [selectedStudentIds, students]
+      students.filter((student) => selectedStudentIdSet.has(student.id)),
+    [selectedStudentIdSet, students]
   );
 
   const visibleStudents = selectedClass
@@ -846,7 +849,7 @@ export default function GamePage({ token }: GamePageProps) {
               }
             >
               {visibleStudents.map((student) => {
-                const checked = selectedStudentIds.includes(student.id);
+                const checked = selectedStudentIdSet.has(student.id);
                 return (
                   <label
                     key={student.id}

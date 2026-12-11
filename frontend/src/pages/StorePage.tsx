@@ -113,6 +113,28 @@ export default function StorePage({ token }: StorePageProps) {
     return installed;
   }
 
+  function mergeCloudGames(
+    cloudGames: StoreGame[],
+    installed: InstalledGame[]
+  ): StoreGame[] {
+    const installedMap = new Map(installed.map((item) => [item.gameCode, item]));
+    return cloudGames.map((game) => {
+      const local = installedMap.get(game.gameCode);
+      return {
+        ...game,
+        // 云端返回的 coverUrl 是 /api/v1/... 形式，改走 /cloud-api 代理
+        coverUrl: game.coverUrl
+          ? game.coverUrl.replace(/^\/api\/v1/, "/cloud-api/api/v1")
+          : null,
+        installed: Boolean(local),
+        installedVersion: local?.installedVersion ?? null,
+        updateAvailable: Boolean(
+          local && isNewerVersion(game.version, local.installedVersion)
+        )
+      };
+    });
+  }
+
   async function loadStore(installed: InstalledGame[] = installedGames) {
     if (!cloudToken) {
       setGames([]);
@@ -121,24 +143,7 @@ export default function StorePage({ token }: StorePageProps) {
     setLoading(true);
     try {
       const cloudGames = await cloudListStoreGames(cloudToken);
-      const merged = cloudGames.map((game) => {
-        const local = installed.find(
-          (item) => item.gameCode === game.gameCode
-        );
-        return {
-          ...game,
-          // 云端返回的 coverUrl 是 /api/v1/... 形式，改走 /cloud-api 代理
-          coverUrl: game.coverUrl
-            ? game.coverUrl.replace(/^\/api\/v1/, "/cloud-api/api/v1")
-            : null,
-          installed: Boolean(local),
-          installedVersion: local?.installedVersion ?? null,
-          updateAvailable: Boolean(
-            local && isNewerVersion(game.version, local.installedVersion)
-          )
-        };
-      });
-      setGames(merged);
+      setGames(mergeCloudGames(cloudGames, installed));
       setError("");
     } catch (err) {
       // 云端令牌过期时，界面会停在「已登录」但商城永远是空的。
@@ -158,12 +163,26 @@ export default function StorePage({ token }: StorePageProps) {
     async function load() {
       setLoading(true);
       try {
-        const installed = await loadInstalled();
-        if (!cancelled) {
-          await loadStore(installed);
+        if (cloudToken) {
+          const [installed, storeGames] = await Promise.all([
+            loadInstalled(),
+            cloudListStoreGames(cloudToken)
+          ]);
+          if (!cancelled) {
+            setGames(mergeCloudGames(storeGames, installed));
+            setError("");
+          }
+        } else {
+          await loadInstalled();
+          if (!cancelled) {
+            setGames([]);
+          }
         }
       } catch (err) {
         if (!cancelled) {
+          if (handleCloudAuthError(err)) {
+            return;
+          }
           setError(err instanceof Error ? err.message : "加载商城失败");
         }
       } finally {

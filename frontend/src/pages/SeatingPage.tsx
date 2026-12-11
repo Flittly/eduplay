@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { listStudentClasses, listStudents } from "../api";
@@ -112,17 +112,31 @@ export default function SeatingPage({ token }: SeatingPageProps) {
   const totalSeats = Math.max(0, rows) * Math.max(0, cols);
   const canFit = totalSeats >= students.length && students.length > 0;
 
-  async function loadClasses() {
-    try {
-      const classes = await listStudentClasses(token);
-      setClassList(classes);
-      if (selectedClass !== "ALL" && !classes.includes(selectedClass)) {
-        setSelectedClass("ALL");
-      }
-    } catch {
-      setClassList([]);
-    }
-  }
+  const studentById = useMemo(
+    () => new Map(students.map((item) => [item.id, item])),
+    [students]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    listStudentClasses(token)
+      .then((classes) => {
+        if (!cancelled) {
+          setClassList(classes);
+          setSelectedClass((prev) =>
+            prev !== "ALL" && !classes.includes(prev) ? "ALL" : prev
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setClassList([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,7 +188,6 @@ export default function SeatingPage({ token }: SeatingPageProps) {
       }
     }
 
-    void loadClasses();
     void load();
 
     return () => {
@@ -405,7 +418,7 @@ export default function SeatingPage({ token }: SeatingPageProps) {
                 const student =
                   studentId === null
                     ? null
-                    : students.find((item) => item.id === studentId) ?? null;
+                    : studentById.get(studentId) ?? null;
                 const canDrag = student !== null;
 
                 return (

@@ -93,6 +93,9 @@ export default function StudentRosterPage({ token }: StudentRosterPageProps) {
 
   useEffect(() => {
     void reloadClasses();
+  }, [token]);
+
+  useEffect(() => {
     void reload();
   }, [token, selectedClass]);
 

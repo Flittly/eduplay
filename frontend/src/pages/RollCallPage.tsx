@@ -45,17 +45,26 @@ export default function RollCallPage({ token }: RollCallPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  async function loadClasses() {
-    try {
-      const classes = await listStudentClasses(token);
-      setClassList(classes);
-      if (selectedClass !== "ALL" && !classes.includes(selectedClass)) {
-        setSelectedClass("ALL");
-      }
-    } catch {
-      setClassList([]);
-    }
-  }
+  useEffect(() => {
+    let cancelled = false;
+    listStudentClasses(token)
+      .then((classes) => {
+        if (!cancelled) {
+          setClassList(classes);
+          setSelectedClass((prev) =>
+            prev !== "ALL" && !classes.includes(prev) ? "ALL" : prev
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setClassList([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,7 +99,6 @@ export default function RollCallPage({ token }: RollCallPageProps) {
       }
     }
 
-    void loadClasses();
     void load();
 
     return () => {
